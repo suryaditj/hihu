@@ -155,7 +155,7 @@ def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
 
 def jalankan_analisa_antrean(user_id):
    antrean = user_photo_queue.pop(user_id, None)
-  if not antrean or not antrean["photos"]:
+   if not antrean or not antrean["photos"]:
     return
 
   chat_id = antrean["chat_id"]
