@@ -1,5 +1,6 @@
 import base64
 from datetime import datetime, timedelta, timezone
+import json
 import os
 import re
 import time
@@ -47,6 +48,60 @@ DEFAULT_NEWS_US_URL = (
     "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 )
 WIB_TZ = timezone(timedelta(hours=7))
+
+HARI_ID = {
+    0: "Senin",
+    1: "Selasa",
+    2: "Rabu",
+    3: "Kamis",
+    4: "Jumat",
+    5: "Sabtu",
+    6: "Minggu",
+}
+
+BULAN_SINGKAT_ID = {
+    1: "Jan",
+    2: "Feb",
+    3: "Mar",
+    4: "Apr",
+    5: "Mei",
+    6: "Jun",
+    7: "Jul",
+    8: "Agu",
+    9: "Sep",
+    10: "Okt",
+    11: "Nov",
+    12: "Des",
+}
+
+JADWAL_BANK_HOLIDAY_US = {
+    2026: [
+        ("2026-01-01", "New Year's Day"),
+        ("2026-01-19", "Martin Luther King Jr. Day"),
+        ("2026-02-16", "Presidents' Day"),
+        ("2026-05-25", "Memorial Day"),
+        ("2026-06-19", "Juneteenth National Independence Day"),
+        ("2026-07-04", "Independence Day"),
+        ("2026-09-07", "Labor Day"),
+        ("2026-10-12", "Columbus Day"),
+        ("2026-11-11", "Veterans Day"),
+        ("2026-11-26", "Thanksgiving Day"),
+        ("2026-12-25", "Christmas Day"),
+    ],
+    2027: [
+        ("2027-01-01", "New Year's Day"),
+        ("2027-01-18", "Martin Luther King Jr. Day"),
+        ("2027-02-15", "Presidents' Day"),
+        ("2027-05-31", "Memorial Day"),
+        ("2027-06-18", "Juneteenth National Independence Day (Observed)"),
+        ("2027-07-05", "Independence Day (Observed)"),
+        ("2027-09-06", "Labor Day"),
+        ("2027-10-11", "Columbus Day"),
+        ("2027-11-11", "Veterans Day"),
+        ("2027-11-25", "Thanksgiving Day"),
+        ("2027-12-24", "Christmas Day (Observed)"),
+    ],
+}
 
 JADWAL_NOTIF_WIB = {
     "07:58": (
@@ -125,9 +180,10 @@ TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
 OFFSET_FILE = "last_update_id.txt"
 ACTIVE_CHATS_FILE = "active_chats.txt"
 SEEN_USERS_FILE = "seen_users.txt"
+WINRATE_LEDGER_FILE = "winrate_ledger.json"
 
 TEKS_MENU_STANDAR = (
-    "📊 *PRIME CALL ANALYSIS*\n"
+    "📊 *PRIME CALL*\n"
     "Pilih menu di tombol bawah:"
 )
 
@@ -137,6 +193,21 @@ user_market = {}
 user_tf_target = {}
 user_photo_queue = {}
 terkirim_slot_notif = set()
+
+
+def format_tanggal_id(dt_obj):
+  hari = HARI_ID.get(dt_obj.weekday(), "")
+  bulan = BULAN_SINGKAT_ID.get(dt_obj.month, "")
+  return f"{hari}, {dt_obj.day} {bulan} {dt_obj.year}"
+
+
+def format_pesan_antrean_tf(target_tf):
+  return (
+      "💡 *Panduan:* Sebelum kirim foto chart, sebaiknya tunggu"
+      " *pergantian menit timeframe* terlebih dahulu agar hasil analisa"
+      " lebih bagus karena arah market bisa lebih jelas.\n\n"
+      f"Silahkan kirim {target_tf} foto TimeFrime"
+  )
 
 
 def bersihkan_nama_tg(raw_name):
@@ -192,14 +263,28 @@ def menu_utama_kb():
               {"text": "₿ BTCUSD", "callback_data": "market_BTCUSD"},
           ],
           [
+              {"text": "💵 Cek DXY", "callback_data": "info_DXY"},
+              {"text": "🛢️ Cek USOIL", "callback_data": "info_USOIL"},
+          ],
+          [
               {"text": "📊 XAU 24 Jam", "callback_data": "info_XAU_24H"},
               {"text": "🕒 Sesi XAUUSD", "callback_data": "info_SESI_XAU"},
           ],
           [
-              {"text": "💵 Cek DXY", "callback_data": "info_DXY"},
-              {"text": "🛢️ Cek USOIL", "callback_data": "info_USOIL"},
+              {"text": "📰 Berita US", "callback_data": "info_NEWS_US"},
+              {"text": "🏦 Bank Holiday", "callback_data": "info_BANK_HOLIDAY"},
           ],
-          [{"text": "📰 Berita Ekonomi US", "callback_data": "info_NEWS_US"}],
+          [
+              {"text": "🏆 Cek Winrate", "callback_data": "info_WINRATE"},
+          ],
+      ]
+  }
+
+
+def menu_utama_saja_kb():
+  return {
+      "inline_keyboard": [
+          [{"text": "🏠 Menu Utama", "callback_data": "menu_utama"}],
       ]
   }
 
@@ -225,42 +310,28 @@ def antrean_tf_kb(pair, target_tf):
       "inline_keyboard": [
           [
               {
-                  "text": "🗑️ Reset",
-                  "callback_data": f"reset_tf_{target_tf}_{pair}",
+                  "text": "❌ Batalkan",
+                  "callback_data": f"batal_tf_{target_tf}_{pair}",
               },
               {"text": "🔄 Ubah TF", "callback_data": f"market_{pair}"},
           ],
           [
-              {"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"},
               {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
           ],
       ]
   }
 
 
-def hasil_kb(pair):
-  pair_lain = "BTCUSD" if pair.upper() == "XAUUSD" else "XAUUSD"
-  label_pair_lain = "₿ BTCUSD" if pair_lain == "BTCUSD" else "🥇 XAUUSD"
+def hasil_sinyal_kb(signal_id):
   return {
       "inline_keyboard": [
           [
-              {
-                  "text": f"📸 Analisa {pair} Lagi",
-                  "callback_data": f"market_{pair}",
-              },
-              {
-                  "text": label_pair_lain,
-                  "callback_data": f"market_{pair_lain}",
-              },
+              {"text": "🏆 TP 1", "callback_data": f"wr_TP1_{signal_id}"},
+              {"text": "🏆 TP 2", "callback_data": f"wr_TP2_{signal_id}"},
+              {"text": "🏆 TP 3", "callback_data": f"wr_TP3_{signal_id}"},
           ],
           [
-              {"text": "📊 XAU 24 Jam", "callback_data": "info_XAU_24H"},
-              {"text": "💵 Cek DXY", "callback_data": "info_DXY"},
-              {"text": "🛢️ Cek USOIL", "callback_data": "info_USOIL"},
-          ],
-          [
-              {"text": "📰 Berita US", "callback_data": "info_NEWS_US"},
-              {"text": "🕒 Sesi XAUUSD", "callback_data": "info_SESI_XAU"},
+              {"text": "🛑 SL", "callback_data": f"wr_SL_{signal_id}"},
               {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
           ],
       ]
@@ -309,36 +380,72 @@ def save_active_chat(chat_id):
         f.write(f"{item}\n")
 
 
-def tempel_footer(teks):
-  teks = (teks or "").strip()
-  garis = "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-  if not teks.endswith(garis):
-    teks = f"{teks}\n\n{garis}"
-  if not teks.endswith(FOOTER_TEKS):
-    teks = f"{teks}\n\n{FOOTER_TEKS}"
-  return teks
+def load_winrate_ledger():
+  if os.path.exists(WINRATE_LEDGER_FILE):
+    try:
+      with open(WINRATE_LEDGER_FILE, "r", encoding="utf-8") as f:
+        data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get("signals"), list):
+          return data
+    except Exception:
+      pass
+  return {"signals": []}
 
 
-def sisipkan_update_header(teks):
+def save_winrate_ledger(ledger):
+  with open(WINRATE_LEDGER_FILE, "w", encoding="utf-8") as f:
+    json.dump(ledger, f, ensure_ascii=False, indent=2)
+
+
+def catat_sinyal_winrate(chat_id, user_id, pair, arah_sinyal):
+  sekarang_wib = datetime.now(WIB_TZ)
+  sig_id = f"{int(sekarang_wib.timestamp())}_{user_id}_{len(load_winrate_ledger()['signals']) + 1}"
+  ledger = load_winrate_ledger()
+  ledger["signals"].append({
+      "id": sig_id,
+      "chat_id": str(chat_id),
+      "user_id": str(user_id),
+      "pair": pair.upper(),
+      "direction": arah_sinyal.upper(),
+      "created_ts": int(sekarang_wib.timestamp()),
+      "created_wib": sekarang_wib.strftime("%Y-%m-%d %H:%M WIB"),
+      "outcome": None,
+      "updated_wib": None,
+  })
+  save_winrate_ledger(ledger)
+  return sig_id
+
+
+def tandai_hasil_winrate(signal_id, outcome):
+  outcome_bersih = outcome.upper()
+  if outcome_bersih not in ("TP1", "TP2", "TP3", "SL"):
+    return False
+  ledger = load_winrate_ledger()
+  sekarang_wib = datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M WIB")
+  for item in ledger["signals"]:
+    if item.get("id") == signal_id:
+      if item.get("outcome") is not None:
+        return True
+      item["outcome"] = outcome_bersih
+      item["updated_wib"] = sekarang_wib
+      save_winrate_ledger(ledger)
+      return True
+  return False
+
+
+def ekstrak_arah_sinyal(teks_hasil):
+  m = re.search(r"\b(BUY|SELL)\b", teks_hasil or "", flags=re.IGNORECASE)
+  return m.group(1).upper() if m else "SIGNAL"
+
+
+def tempel_footer_dengan_update(teks):
   teks = (teks or "").strip()
   waktu_wib = datetime.now(WIB_TZ).strftime("%H:%M WIB")
-  baris_update = f"        Update {waktu_wib}"
-
-  if f"Update {waktu_wib}" in teks or re.search(
-      r"\n\s*Update\s+\d{2}:\d{2}\s+WIB\s*\n", teks
-  ):
-    return teks
-
   garis = "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-  idx_garis_1 = teks.find(garis)
-  if idx_garis_1 != -1:
-    idx_garis_2 = teks.find(garis, idx_garis_1 + len(garis))
-    if idx_garis_2 != -1:
-      bagian_atas = teks[:idx_garis_2].rstrip()
-      bagian_bawah = teks[idx_garis_2:]
-      return f"{bagian_atas}\n{baris_update}\n{bagian_bawah}"
-
-  return f"{baris_update}\n\n{teks}"
+  teks = re.sub(r"\n*\s*Update\s+\d{2}:\d{2}\s+WIB\s*\n*", "\n\n", teks).strip()
+  if teks.endswith(garis):
+    teks = teks[: -len(garis)].rstrip()
+  return f"{teks}\n\nUpdate {waktu_wib}\n{garis}\n\n{FOOTER_TEKS}"
 
 
 def bersihkan_teks_akhir_vision(teks):
@@ -353,12 +460,18 @@ def bersihkan_teks_akhir_vision(teks):
       flags=re.IGNORECASE,
   ).strip()
   teks = re.sub(
+      r"\s*(?:-|\u2014|\u2013)?\s*ANALYSIS\b",
+      "",
+      teks,
+      count=1,
+      flags=re.IGNORECASE,
+  )
+  teks = re.sub(
       r"(\*SINYAL\*\s*:\s*[^\n]+)\n(\*Timeframe\*)",
       r"\1\n\n\2",
       teks,
   )
-  teks = sisipkan_update_header(teks)
-  return tempel_footer(teks)
+  return tempel_footer_dengan_update(teks)
 
 
 def _ekstrak_teks_dari_respons(data):
@@ -462,45 +575,34 @@ def _panggil_endpoint_vision(
 def analisa_vision_multi(img_bytes_list, pair):
   jumlah_tf = len(img_bytes_list)
   label_mode = (
-      f"MULTI-TF ({jumlah_tf} CHART) ANALYSIS"
+      f"MULTI-TF ({jumlah_tf} CHART)"
       if jumlah_tf > 1
-      else "1TF CHART ANALYSIS"
+      else "1TF CHART"
   )
-  waktu_wib = datetime.now(WIB_TZ).strftime("%H:%M WIB")
   prompt = (
-      f"Analisa chart {pair} pada {jumlah_tf} gambar timeframe ini"
-      " menggunakan SMC / SND / SNR / FVG / BOS. Identifikasi timeframe tiap"
-      " gambar, selaraskan arah struktur dari TF besar ke TF kecil, baca"
-      " angka desimal harga PERSIS seperti yang tertulis pada sumbu harga atau"
-      " label di gambar chart tanpa membulatkan ke angka genap/desimal .00"
-      f" secara sembarangan sesuai presisi pair {pair}, lalu tulis hasil yang"
-      " rapi, ringkas, dan jelas PERSIS dengan format berikut. WAJIB berikan"
-      " sinyal pasti berupa 🔴 SELL atau 🟢 BUY (DILARANG keras mengeluarkan"
-      " WAIT, tentukan arah BUY atau SELL yang paling dominan dan logis dari"
-      " struktur chart), sertakan Area Entry, SL, TP 1, TP 2, TP 3 yang"
-      " tegas, isi Propabilitas dengan estimasi keakuratan pembacaan chart"
-      " dalam persen, gunakan tanda koma ',' secara wajar di kalimat"
-      " penjelasan, JANGAN meniru kalimat contoh statis pada Catatan Entry,"
-      " dan JANGAN menulis daftar 'Chart TF #1: ...' di akhir pesan:\n"
+      f"Analisa {jumlah_tf} chart {pair} memakai SMC/SND/SNR/FVG/BOS. Baca"
+      f" angka harga persis sesuai presisi {pair} pada sumbu/label chart"
+      " tanpa membulatkan sembarang ke .00. Selaraskan arah dari TF besar ke"
+      " TF kecil (jika multi-TF). Wajib pilih arah tegas 🔴 SELL atau 🟢 BUY"
+      " (dilarang WAIT), isi Area Entry, SL, TP 1–3 yang jelas, Propabilitas"
+      " (%), serta Reason Entry dan Catatan Entry dengan alur sebab-akibat"
+      " yang lugas dan alami (pakai koma seperlunya, tanpa kalimat contoh"
+      " statis atau daftar 'Chart TF #...' di akhir). Ikuti persis format:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     📈 *{pair}* — *{label_mode}*\n"
-      f"        Update {waktu_wib}\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
       "🛜 *SINYAL* : 🔴 SELL\n\n"
-      "🕒 *Timeframe* : [daftar TF terdeteksi, misal H1 & M15 & M5]\n"
-      "🎯 *Area Entry* : [range atau level dari chart]\n"
-      "🛑 *SL* : [range atau level dari chart]\n"
-      "🏆 *TP 1* : [level dari chart]\n"
-      "🏆 *TP 2* : [level dari chart]\n"
-      "🏆 *TP 3* : [level dari chart]\n\n"
+      "🕒 *Timeframe* : [TF terdeteksi]\n"
+      "🎯 *Area Entry* : [level/range chart]\n"
+      "🛑 *SL* : [level/range chart]\n"
+      "🏆 *TP 1* : [level chart]\n"
+      "🏆 *TP 2* : [level chart]\n"
+      "🏆 *TP 3* : [level chart]\n\n"
       "🔰 *Propabilitas* : [angka]%\n"
       "📌 *Reason Entry* :\n"
-      "[1-2 kalimat singkat konfluensi struktur/level lintas TF yang"
-      " terlihat di chart, gunakan koma sebelum klausa lanjutan]\n\n"
+      "[1-2 kalimat sebab-akibat struktur & level lintas TF]\n\n"
       "⚠️ *Catatan Entry* :\n"
-      "[1 kalimat analisa kondisi eksekusi spesifik dari analisa ini,"
-      " konfirmasi TF kecil atau reaksi area supply/demand sesuai kondisi"
-      " gambar]\n\n"
+      "[1 kalimat kondisi eksekusi spesifik sesuai chart]\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
@@ -530,7 +632,9 @@ def analisa_vision_multi(img_bytes_list, pair):
           err_cadangan,
       )
 
-  return tempel_footer("Gagal membaca hasil analisa dari model AI Vision.")
+  return tempel_footer_dengan_update(
+      "Gagal membaca hasil analisa dari model AI Vision."
+  )
 
 
 def _to_float_aman(val):
@@ -679,7 +783,7 @@ def ambil_ringkasan_xauusd_24jam():
         else:
           waktu_tampil = datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M WIB")
 
-        return tempel_footer(
+        return tempel_footer_dengan_update(
             "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
             "     📊 *RINGKASAN 24 JAM — XAUUSD*\n"
             "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -694,7 +798,7 @@ def ambil_ringkasan_xauusd_24jam():
       except Exception as e:
         last_err = e
 
-  return tempel_footer(
+  return tempel_footer_dengan_update(
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       "     📊 *RINGKASAN 24 JAM — XAUUSD*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -729,7 +833,7 @@ def ambil_sesi_zona_waktu_xauusd():
     else:
       status_sesi = "Transisi Sesi Asia–London Aktif"
 
-  return tempel_footer(
+  return tempel_footer_dengan_update(
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       "     🕒 *SESI ZONA WAKTU — XAUUSD*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -903,7 +1007,7 @@ def ambil_info_dxy():
       persen_tampil = f"{persen_f:+.2f}%" if persen_f is not None else "-"
       dampak = dampak_dxy_ke_pairs(ubah_f, persen_f)
 
-      return tempel_footer(
+      return tempel_footer_dengan_update(
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     💵 *INFO MARKET — DXY*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -918,7 +1022,7 @@ def ambil_info_dxy():
     except Exception as e:
       last_err = e
 
-  return tempel_footer(
+  return tempel_footer_dengan_update(
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       "     💵 *INFO MARKET — DXY*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -929,7 +1033,7 @@ def ambil_info_dxy():
 
 def ambil_info_usoil_oilprice():
   if not OILPRICE_API_KEY:
-    return tempel_footer(
+    return tempel_footer_dengan_update(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     🛢️ *INFO MARKET — USOIL*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -952,7 +1056,7 @@ def ambil_info_usoil_oilprice():
 
     if isinstance(payload, dict) and str(payload.get("status", "")).lower() == "error":
       msg = payload.get("message") or "Gagal ambil data WTI_USD dari OilPriceAPI."
-      return tempel_footer(
+      return tempel_footer_dengan_update(
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     🛢️ *INFO MARKET — USOIL*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -1036,7 +1140,7 @@ def ambil_info_usoil_oilprice():
     )
     dampak = dampak_usoil_ke_pairs(ubah_f, persen_f)
 
-    return tempel_footer(
+    return tempel_footer_dengan_update(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     🛢️ *INFO MARKET — USOIL*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -1049,7 +1153,7 @@ def ambil_info_usoil_oilprice():
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
     )
   except Exception as e:
-    return tempel_footer(
+    return tempel_footer_dengan_update(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     🛢️ *INFO MARKET — USOIL*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -1115,7 +1219,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
     res.raise_for_status()
     konten = res.text.strip()
   except Exception as e:
-    return tempel_footer(
+    return tempel_footer_dengan_update(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     📰 *BERITA & KALENDER EKONOMI US*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -1169,7 +1273,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
 
     if event_mendatang:
       ringkasan = "\n\n".join(b for _, b in event_mendatang[:8])
-      return tempel_footer(
+      return tempel_footer_dengan_update(
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     📰 *BERITA & KALENDER EKONOMI US*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -1177,7 +1281,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
       )
 
-    return tempel_footer(
+    return tempel_footer_dengan_update(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     📰 *BERITA & KALENDER EKONOMI US*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -1196,7 +1300,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
       if judul:
         baris_rss.append(f"• {terjemahkan_istilah_us(judul)}")
     if baris_rss:
-      return tempel_footer(
+      return tempel_footer_dengan_update(
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     📰 *BERITA & KALENDER EKONOMI US*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -1209,11 +1313,168 @@ def ambil_berita_ekonomi_us_tanpa_ai():
   cuplikan = re.sub(r"\s+", " ", konten).strip()
   if len(cuplikan) > 1000:
     cuplikan = cuplikan[:1000] + "..."
-  return tempel_footer(
+  return tempel_footer_dengan_update(
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       "     📰 *BERITA & KALENDER EKONOMI US*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
       f"{cuplikan}\n\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  )
+
+
+def ambil_info_bank_holiday_us():
+  sekarang_wib = datetime.now(WIB_TZ)
+  tahun_ini = sekarang_wib.year
+  tgl_iso = sekarang_wib.strftime("%Y-%m-%d")
+
+  daftar_tahun = JADWAL_BANK_HOLIDAY_US.get(tahun_ini) or (
+      JADWAL_BANK_HOLIDAY_US.get(2026) or []
+  )
+  daftar_gabung = list(daftar_tahun)
+  if tahun_ini + 1 in JADWAL_BANK_HOLIDAY_US:
+    daftar_gabung.extend(JADWAL_BANK_HOLIDAY_US[tahun_ini + 1])
+
+  libur_hari_ini = [
+      nama for tgl, nama in daftar_tahun if tgl == tgl_iso
+  ]
+  if libur_hari_ini:
+    status_hari_ini = f"Libur Bank US ({', '.join(libur_hari_ini)})"
+  else:
+    status_hari_ini = "Normal (Bukan Libur Bank US)"
+
+  libur_terdekat = None
+  for tgl_str, nama_libur in daftar_gabung:
+    try:
+      dt_libur = datetime.strptime(tgl_str, "%Y-%m-%d").replace(tzinfo=WIB_TZ)
+      if dt_libur.date() >= sekarang_wib.date():
+        libur_terdekat = f"{format_tanggal_id(dt_libur)} — {nama_libur}"
+        break
+    except ValueError:
+      continue
+
+  teks_terdekat = libur_terdekat or "Belum ada jadwal lanjutan terdaftar"
+
+  baris_kalender = []
+  for tgl_str, nama_libur in daftar_tahun:
+    try:
+      dt_libur = datetime.strptime(tgl_str, "%Y-%m-%d").replace(tzinfo=WIB_TZ)
+      baris_kalender.append(f"• {format_tanggal_id(dt_libur)} — {nama_libur}")
+    except ValueError:
+      baris_kalender.append(f"• {tgl_str} — {nama_libur}")
+
+  kalender_teks = "\n".join(baris_kalender)
+
+  return tempel_footer_dengan_update(
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      f"     🏦 *JADWAL US BANK HOLIDAY {tahun_ini}*\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+      f"📅 *Status Hari Ini* : {status_hari_ini}\n"
+      f"📌 *Libur Terdekat* : {teks_terdekat}\n\n"
+      f"🗓️ *Kalender Libur Bank US {tahun_ini}* :\n"
+      f"{kalender_teks}\n\n"
+      "💡 *Dampak ke XAUUSD & BTCUSD* :\n"
+      "• 🥇 *XAUUSD* : Likuiditas sesi AS & overlap London–NY cenderung"
+      " menipis, pergerakan rawan lebih lambat/terkotak atau lonjakan tipis"
+      " akibat order kecil, *spread* bisa melebar, dan tren sering tertahan"
+      " hingga hari kerja penuh berikutnya.\n"
+      "• ₿ *BTCUSD* : Tetap jalan 24/7 saat bank AS libur, sering kali jadi"
+      " pelampiasan likuiditas atau ayunan mendadak saat pasar tradisional"
+      " sepi—waspada *liquidity sweep* dan *fake breakout* di sekitar area"
+      " SNR/SND/FVG.\n\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  )
+
+
+def ambil_ringkasan_winrate():
+  sekarang_wib = datetime.now(WIB_TZ)
+  ledger = load_winrate_ledger()
+  sinyal_list = ledger.get("signals") or []
+
+  total_tercatat = len(sinyal_list)
+  tp1_count = 0
+  tp2_count = 0
+  tp3_count = 0
+  sl_count = 0
+  pending_count = 0
+
+  per_pair = {
+      "XAUUSD": {"tp": 0, "sl": 0},
+      "BTCUSD": {"tp": 0, "sl": 0},
+  }
+
+  ts_list = []
+  for item in sinyal_list:
+    ts_val = item.get("created_ts")
+    if isinstance(ts_val, (int, float)):
+      ts_list.append(ts_val)
+
+    pair = str(item.get("pair") or "").upper()
+    outcome = str(item.get("outcome") or "").upper()
+
+    if outcome == "TP1":
+      tp1_count += 1
+      if pair in per_pair:
+        per_pair[pair]["tp"] += 1
+    elif outcome == "TP2":
+      tp2_count += 1
+      if pair in per_pair:
+        per_pair[pair]["tp"] += 1
+    elif outcome == "TP3":
+      tp3_count += 1
+      if pair in per_pair:
+        per_pair[pair]["tp"] += 1
+    elif outcome == "SL":
+      sl_count += 1
+      if pair in per_pair:
+        per_pair[pair]["sl"] += 1
+    else:
+      pending_count += 1
+
+  total_tp = tp1_count + tp2_count + tp3_count
+  total_selesai = total_tp + sl_count
+  winrate_pct = (total_tp / total_selesai * 100.0) if total_selesai > 0 else 0.0
+
+  if ts_list:
+    dt_awal = datetime.fromtimestamp(min(ts_list), tz=WIB_TZ)
+    dt_akhir = datetime.fromtimestamp(max(ts_list), tz=WIB_TZ)
+    if dt_awal.date() == dt_akhir.date():
+      periode_teks = format_tanggal_id(dt_awal)
+    else:
+      periode_teks = (
+          f"{format_tanggal_id(dt_awal)} – {format_tanggal_id(dt_akhir)}"
+      )
+  else:
+    periode_teks = "Belum ada sinyal tercatat"
+
+  update_rekap_teks = (
+      f"{format_tanggal_id(sekarang_wib)} | {sekarang_wib.strftime('%H:%M WIB')}"
+  )
+
+  baris_pair = []
+  for kode_pair, emoji_pair in [("XAUUSD", "🥇"), ("BTCUSD", "₿")]:
+    p_tp = per_pair[kode_pair]["tp"]
+    p_sl = per_pair[kode_pair]["sl"]
+    p_tot = p_tp + p_sl
+    p_wr = (p_tp / p_tot * 100.0) if p_tot > 0 else 0.0
+    baris_pair.append(
+        f"• {emoji_pair} *{kode_pair}* : {p_wr:.1f}% ({p_tp} Profit / {p_sl} Lose)"
+    )
+
+  return tempel_footer_dengan_update(
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      "     🏆 *RINGKASAN WINRATE*\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+      f"📅 *Periode Uji* : {periode_teks}\n"
+      f"🕒 *Update Rekap* : {update_rekap_teks}\n\n"
+      f"📈 *Winrate Total* : {winrate_pct:.1f}%\n"
+      f"• *Total Tercatat* : {total_tercatat} sinyal\n"
+      f"• *Profit (TP 1–3)* : {total_tp} (TP1: {tp1_count} | TP2:"
+      f" {tp2_count} | TP3: {tp3_count})\n"
+      f"• *Lose (SL)* : {sl_count}\n"
+      f"• *Belum Ditandai* : {pending_count} sinyal\n\n"
+      "📊 *Rincian Per Pair* :\n"
+      f"{baris_pair[0]}\n"
+      f"{baris_pair[1]}\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
@@ -1227,6 +1488,10 @@ def ambil_info_non_vision(topik):
     return ambil_info_dxy()
   if topik == "USOIL":
     return ambil_info_usoil_oilprice()
+  if topik == "BANK_HOLIDAY":
+    return ambil_info_bank_holiday_us()
+  if topik == "WINRATE":
+    return ambil_ringkasan_winrate()
   return ambil_berita_ekonomi_us_tanpa_ai()
 
 
@@ -1245,6 +1510,23 @@ def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
     return (resp.json().get("result") or {}).get("message_id")
   except Exception:
     return None
+
+
+def edit_reply_markup(chat_id, message_id, reply_markup):
+  if not chat_id or not message_id:
+    return
+  try:
+    requests.post(
+        f"{TG_API}/editMessageReplyMarkup",
+        json={
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "reply_markup": reply_markup,
+        },
+        timeout=8,
+    )
+  except Exception:
+    pass
 
 
 def hapus_pesan(chat_id, message_id):
@@ -1278,7 +1560,7 @@ def cek_notifikasi_otomatis_wib():
     return
 
   jadwal_acuan, fase_market, warning_teks = JADWAL_NOTIF_WIB[slot_jam]
-  pesan_notif = tempel_footer(
+  pesan_notif = tempel_footer_dengan_update(
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     🚨 *WARNING MARKET — {jadwal_acuan}*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -1311,9 +1593,13 @@ def jalankan_analisa_antrean(user_id):
   photos = antrean["photos"]
 
   msg_tunggu_id = kirim_pesan(chat_id, "🔎 Mohon Tunggu, sedang menganalisa.....")
-  hasil = analisa_vision_multi(photos, pair)
-  kirim_pesan(chat_id, hasil, hasil_kb(pair), parse_mode="Markdown")
-  hapus_pesan(chat_id, msg_tunggu_id)
+  try:
+    hasil = analisa_vision_multi(photos, pair)
+    arah_sinyal = ekstrak_arah_sinyal(hasil)
+    signal_id = catat_sinyal_winrate(chat_id, user_id, pair, arah_sinyal)
+    kirim_pesan(chat_id, hasil, hasil_sinyal_kb(signal_id), parse_mode="Markdown")
+  finally:
+    hapus_pesan(chat_id, msg_tunggu_id)
 
 
 def proses_sekali(offset):
@@ -1434,7 +1720,9 @@ def proses_sekali(offset):
         hapus_pesan(chat_id, cb_msg_id)
         bagian = data_cb.split("_", 2)
         target_tf = int(bagian[1])
-        pair = bagian[2] if len(bagian) > 2 else user_market.get(user_id, "BTCUSD")
+        pair = (
+            bagian[2] if len(bagian) > 2 else user_market.get(user_id, "BTCUSD")
+        )
         user_market[user_id] = pair
         user_tf_target[user_id] = target_tf
         user_photo_queue[user_id] = {
@@ -1445,28 +1733,35 @@ def proses_sekali(offset):
         }
         kirim_pesan(
             chat_id,
-            f"Silahkan kirim {target_tf} foto TimeFrime",
+            format_pesan_antrean_tf(target_tf),
             antrean_tf_kb(pair, target_tf),
+            parse_mode="Markdown",
         )
 
-      elif data_cb.startswith("reset_tf_"):
+      elif data_cb.startswith("batal_tf_"):
         hapus_pesan(chat_id, cb_msg_id)
-        bagian = data_cb.split("_", 3)
-        target_tf = int(bagian[2]) if len(bagian) > 2 else user_tf_target.get(user_id, 1)
-        pair = bagian[3] if len(bagian) > 3 else user_market.get(user_id, "BTCUSD")
-        user_market[user_id] = pair
-        user_tf_target[user_id] = target_tf
-        user_photo_queue[user_id] = {
-            "chat_id": chat_id,
-            "pair": pair,
-            "target_tf": target_tf,
-            "photos": [],
-        }
+        user_market.pop(user_id, None)
+        user_tf_target.pop(user_id, None)
+        user_photo_queue.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            f"Silahkan kirim {target_tf} foto TimeFrime",
-            antrean_tf_kb(pair, target_tf),
+            f"Analisa dibatalkan.\n\n{TEKS_MENU_STANDAR}",
+            menu_utama_kb(),
+            parse_mode="Markdown",
         )
+
+      elif data_cb.startswith("wr_"):
+        bagian = data_cb.split("_", 2)
+        if len(bagian) == 3:
+          outcome_kode = bagian[1]
+          sig_id = bagian[2]
+          tandai_hasil_winrate(sig_id, outcome_kode)
+          edit_reply_markup(chat_id, cb_msg_id, menu_utama_saja_kb())
+          kirim_pesan(
+              chat_id,
+              "Riwayat berhasil disimpan, Cek Winrate untuk melihat hasil riwayat",
+              menu_utama_kb(),
+          )
 
       elif data_cb.startswith("info_"):
         topik = data_cb.replace("info_", "", 1)
