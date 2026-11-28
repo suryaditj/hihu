@@ -6,9 +6,7 @@ import requests
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GATEWAY_URL = os.environ["GATEWAY_URL"]
 GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"]
-DEFAULT_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 PAIR_INPUT = os.environ.get("MARKET_PAIR", "BTCUSD").upper()
-IMAGE_PATH = os.environ.get("IMAGE_PATH", "chart.jpg")
 MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
 POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
 
@@ -16,7 +14,7 @@ TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
 OFFSET_FILE = "last_update_id.txt"
 
-# Menyimpan pilihan market terakhir per user_id selama sesi berjalan
+# Menyimpan pilihan market per user_id selama sesi berjalan
 user_market = {}
 
 
@@ -33,7 +31,7 @@ def tunggu_foto_kb(pair):
   return {
       "inline_keyboard": [[
           {"text": "⬅️ Ganti Market", "callback_data": "menu_utama"},
-          {"text": f"📊 {pair}", "callback_data": f"market_{pair}"},
+          {"text": f"📸 {pair}", "callback_data": f"market_{pair}"},
       ]]
   }
 
@@ -102,16 +100,11 @@ def analisa_vision(img_bytes, pair):
   return "Gagal membaca hasil analisa dari model."
 
 
-def kirim_hasil_telegram(chat_id, pair, teks):
-  resp = requests.post(
-      f"{TG_API}/sendMessage",
-      json={
-          "chat_id": chat_id,
-          "text": teks[:4000],
-          "reply_markup": hasil_kb(pair),
-      },
-      timeout=30,
-  )
+def kirim_pesan(chat_id, text, reply_markup=None):
+  body = {"chat_id": chat_id, "text": text[:4000]}
+  if reply_markup:
+    body["reply_markup"] = reply_markup
+  resp = requests.post(f"{TG_API}/sendMessage", json=body, timeout=30)
   resp.raise_for_status()
 
 
@@ -129,14 +122,10 @@ def proses_sekali(offset):
       user_id = msg["from"]["id"]
 
       if msg.get("text") == "/start":
-        requests.post(
-            f"{TG_API}/sendMessage",
-            json={
-                "chat_id": chat_id,
-                "text": "📊 ANALISA CHART AI VISION\nPilih market terlebih dahulu:",
-                "reply_markup": menu_utama_kb(),
-            },
-            timeout=20,
+        kirim_pesan(
+            chat_id,
+            "📊 ANALISA CHART AI VISION\nPilih market terlebih dahulu:",
+            menu_utama_kb(),
         )
 
       elif "photo" in msg:
@@ -150,14 +139,7 @@ def proses_sekali(offset):
           else:
             pair = PAIR_INPUT
 
-        requests.post(
-            f"{TG_API}/sendMessage",
-            json={
-                "chat_id": chat_id,
-                "text": f"⏳ Sedang menganalisa chart {pair}...",
-            },
-            timeout=20,
-        )
+        kirim_pesan(chat_id, f"⏳ Sedang menganalisa chart {pair}...")
 
         file_id = msg["photo"][-1]["file_id"]
         file_info = requests.get(
@@ -167,7 +149,7 @@ def proses_sekali(offset):
         img_bytes = requests.get(f"{TG_FILE_API}/{file_path}", timeout=30).content
 
         hasil = analisa_vision(img_bytes, pair)
-        kirim_hasil_telegram(chat_id, pair, hasil)
+        kirim_pesan(chat_id, hasil, hasil_kb(pair))
 
     elif "callback_query" in item:
       cb = item["callback_query"]
@@ -222,15 +204,6 @@ def proses_sekali(offset):
 def main():
   offset = load_offset()
   deadline = time.monotonic() + (MAX_RUNTIME_MINUTES * 60)
-
-  # Jalankan analisa awal dari file repo jika ada dan DEFAULT_CHAT_ID tersedia
-  if os.path.exists(IMAGE_PATH) and DEFAULT_CHAT_ID:
-    try:
-      with open(IMAGE_PATH, "rb") as f:
-        hasil_awal = analisa_vision(f.read(), PAIR_INPUT)
-      kirim_hasil_telegram(DEFAULT_CHAT_ID, PAIR_INPUT, hasil_awal)
-    except Exception as e:
-      print("Gagal kirim analisa awal:", e)
 
   while time.monotonic() < deadline:
     try:
