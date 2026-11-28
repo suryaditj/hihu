@@ -51,6 +51,11 @@ TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
 OFFSET_FILE = "last_update_id.txt"
 
+FOOTER_TEKS = (
+    "*Bot Analysis By : Mas Asrin*\n"
+    "_Supported By : Nur Susanti™_"
+)
+
 user_market = {}
 user_photo_queue = {}
 
@@ -137,6 +142,27 @@ def save_offset(offset):
     f.write(str(offset))
 
 
+def tempel_footer(teks):
+  teks = (teks or "").strip()
+  garis = "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  if not teks.endswith(garis):
+    teks = f"{teks}\n\n{garis}"
+  if not teks.endswith(FOOTER_TEKS):
+    teks = f"{teks}\n\n{FOOTER_TEKS}"
+  return teks
+
+
+def bersihkan_teks_akhir_vision(teks):
+  teks = (teks or "").strip()
+  teks = re.sub(
+      r"(?:\n\s*Chart TF #\d+\s*:[^\n]*)+(?:\s*⚡━+⚡)?\s*$",
+      "",
+      teks,
+      flags=re.IGNORECASE,
+  ).strip()
+  return tempel_footer(teks)
+
+
 def analisa_vision_multi(img_bytes_list, pair):
   jumlah_tf = len(img_bytes_list)
   prompt = (
@@ -145,10 +171,13 @@ def analisa_vision_multi(img_bytes_list, pair):
       " gambar, selaraskan arah struktur dari TF besar ke TF kecil, baca"
       " level harga langsung dari chart secara alami sesuai presisi pair"
       f" {pair}, lalu tulis hasil yang rapi, ringkas, dan jelas PERSIS"
-      " dengan format berikut (gunakan 🔴 SELL, 🟢 BUY, atau 🟡 WAIT sesuai"
-      " arah, isi Propabilitas dengan estimasi keakuratan pembacaan chart"
-      " dalam persen, dan JANGAN meniru kalimat contoh statis pada Catatan"
-      " Entry):\n"
+      " dengan format berikut. WAJIB berikan sinyal pasti berupa 🔴 SELL"
+      " atau 🟢 BUY (DILARANG keras mengeluarkan WAIT; tentukan arah"
+      " BUY atau SELL yang paling dominan dan logis dari struktur chart),"
+      " sertakan Area Entry, SL, TP 1, TP 2, TP 3 yang tegas, isi"
+      " Propabilitas dengan estimasi keakuratan pembacaan chart dalam"
+      " persen, JANGAN meniru kalimat contoh statis pada Catatan Entry,"
+      " dan JANGAN menulis daftar 'Chart TF #1: ...' di akhir pesan:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     📈 *{pair}* — *MULTI-TF ({jumlah_tf} CHART) ANALYSIS*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -165,8 +194,8 @@ def analisa_vision_multi(img_bytes_list, pair):
       " terlihat di chart]\n\n"
       "⚠️ *Catatan Entry* :\n"
       "[1 kalimat analisa kondisi eksekusi spesifik dari multi-TF ini:"
-      " konfirmasi TF kecil, area pantulan/penolakan, atau alasan menahan"
-      " entry sesuai kondisi gambar]\n\n"
+      " konfirmasi TF kecil atau reaksi area supply/demand sesuai kondisi"
+      " gambar]\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
@@ -197,7 +226,7 @@ def analisa_vision_multi(img_bytes_list, pair):
     msg = choices[0].get("message") or {}
     teks = msg.get("content")
     if isinstance(teks, str) and teks.strip():
-      return teks.strip()
+      return bersihkan_teks_akhir_vision(teks)
     if isinstance(teks, list):
       gabung = "".join(
           part.get("text", "")
@@ -205,9 +234,9 @@ def analisa_vision_multi(img_bytes_list, pair):
           if isinstance(part, dict) and part.get("type") == "text"
       ).strip()
       if gabung:
-        return gabung
+        return bersihkan_teks_akhir_vision(gabung)
 
-  return "Gagal membaca hasil analisa multi-TF dari model GPT."
+  return tempel_footer("Gagal membaca hasil analisa multi-TF dari model GPT.")
 
 
 def _to_float_aman(val):
@@ -416,7 +445,7 @@ def ambil_info_dxy():
       persen_tampil = f"{persen_f:+.2f}%" if persen_f is not None else "-"
       dampak = dampak_dxy_ke_pairs(ubah_f, persen_f)
 
-      return (
+      return tempel_footer(
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     💵 *INFO MARKET — DXY*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -431,7 +460,7 @@ def ambil_info_dxy():
     except Exception as e:
       last_err = e
 
-  return (
+  return tempel_footer(
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       "     💵 *INFO MARKET — DXY*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -442,7 +471,7 @@ def ambil_info_dxy():
 
 def ambil_info_usoil_oilprice():
   if not OILPRICE_API_KEY:
-    return (
+    return tempel_footer(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     🛢️ *INFO MARKET — USOIL*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -465,7 +494,7 @@ def ambil_info_usoil_oilprice():
 
     if isinstance(payload, dict) and str(payload.get("status", "")).lower() == "error":
       msg = payload.get("message") or "Gagal ambil data WTI_USD dari OilPriceAPI."
-      return (
+      return tempel_footer(
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     🛢️ *INFO MARKET — USOIL*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -549,7 +578,7 @@ def ambil_info_usoil_oilprice():
     )
     dampak = dampak_usoil_ke_pairs(ubah_f, persen_f)
 
-    return (
+    return tempel_footer(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     🛢️ *INFO MARKET — USOIL*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -562,7 +591,7 @@ def ambil_info_usoil_oilprice():
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
     )
   except Exception as e:
-    return (
+    return tempel_footer(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     🛢️ *INFO MARKET — USOIL*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -626,7 +655,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
     res.raise_for_status()
     konten = res.text.strip()
   except Exception as e:
-    return (
+    return tempel_footer(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     📰 *BERITA & KALENDER EKONOMI US*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -680,7 +709,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
 
     if event_mendatang:
       ringkasan = "\n\n".join(b for _, b in event_mendatang[:8])
-      return (
+      return tempel_footer(
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     📰 *BERITA & KALENDER EKONOMI US*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -688,7 +717,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
       )
 
-    return (
+    return tempel_footer(
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
         "     📰 *BERITA & KALENDER EKONOMI US*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -707,7 +736,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
       if judul:
         baris_rss.append(f"• {terjemahkan_istilah_us(judul)}")
     if baris_rss:
-      return (
+      return tempel_footer(
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     📰 *BERITA & KALENDER EKONOMI US*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -720,7 +749,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
   cuplikan = re.sub(r"\s+", " ", konten).strip()
   if len(cuplikan) > 1000:
     cuplikan = cuplikan[:1000] + "..."
-  return (
+  return tempel_footer(
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       "     📰 *BERITA & KALENDER EKONOMI US*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
