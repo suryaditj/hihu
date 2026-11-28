@@ -1,0 +1,66 @@
+name: AI Vision Chart Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      pair:
+        description: "Market pair (BTCUSD atau XAUUSD)"
+        required: true
+        default: "BTCUSD"
+        type: choice
+        options:
+          - BTCUSD
+          - XAUUSD
+      image_path:
+        description: "Path gambar di repo jika memakai gambar lokal"
+        required: false
+        default: "chart.jpg"
+        type: string
+      max_runtime_minutes:
+        description: "Durasi loop internal (menit, maks 350)"
+        required: false
+        default: "350"
+        type: string
+  schedule:
+    - cron: "0 */6 * * *"
+
+permissions:
+  contents: write
+
+jobs:
+  analisa-chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install requests
+        run: pip install requests
+
+      - name: Run Vision worker loop
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
+          GATEWAY_API_KEY: ${{ secrets.GATEWAY_API_KEY }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          MARKET_PAIR: ${{ inputs.pair || 'BTCUSD' }}
+          IMAGE_PATH: ${{ inputs.image_path || 'chart.jpg' }}
+          MAX_RUNTIME_MINUTES: ${{ inputs.max_runtime_minutes || '350' }}
+          POLL_INTERVAL_SECONDS: "10"
+        run: python vision_worker.py
+
+      - name: Save last_update_id if changed
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add last_update_id.txt
+            git commit -m "chore: update last_update_id"
+            git push
+          fi
