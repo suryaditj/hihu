@@ -9,6 +9,9 @@ import requests
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GATEWAY_URL = os.environ["GATEWAY_URL"]
 GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"]
+GATEWAY_MODEL = (
+    os.environ.get("GATEWAY_MODEL") or "gpt-6.1-sol"
+).strip() or "gpt-6.1-sol"
 
 OILPRICE_API_KEY = (os.environ.get("OILPRICE_API_KEY") or "").strip()
 NEWS_US_FEED_URL = (os.environ.get("NEWS_US_FEED_URL") or "").strip()
@@ -167,30 +170,44 @@ def analisa_vision_multi(img_bytes_list, pair):
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
-  parts = [{"text": prompt}]
+  content = [{"type": "text", "text": prompt}]
   for idx, img_bytes in enumerate(img_bytes_list, start=1):
-    parts.append({"text": f"Chart TF #{idx}:"})
-    parts.append({
-        "inline_data": {
-            "mime_type": "image/jpeg",
-            "data": base64.b64encode(img_bytes).decode("utf-8"),
-        }
+    b64_img = base64.b64encode(img_bytes).decode("utf-8")
+    content.append({"type": "text", "text": f"Chart TF #{idx}:"})
+    content.append({
+        "type": "image_url",
+        "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
     })
 
   headers = {
       "Content-Type": "application/json",
       "Authorization": f"Bearer {GATEWAY_API_KEY}",
   }
-  payload = {"contents": [{"parts": parts}]}
+  payload = {
+      "model": GATEWAY_MODEL,
+      "messages": [{"role": "user", "content": content}],
+  }
 
   res = requests.post(GATEWAY_URL, headers=headers, json=payload, timeout=90)
   res.raise_for_status()
   data = res.json()
 
-  for part in data["candidates"][0]["content"]["parts"]:
-    if "text" in part and part["text"].strip():
-      return part["text"].strip()
-  return "Gagal membaca hasil analisa multi-TF dari model."
+  choices = data.get("choices") or []
+  if choices:
+    msg = choices[0].get("message") or {}
+    teks = msg.get("content")
+    if isinstance(teks, str) and teks.strip():
+      return teks.strip()
+    if isinstance(teks, list):
+      gabung = "".join(
+          part.get("text", "")
+          for part in teks
+          if isinstance(part, dict) and part.get("type") == "text"
+      ).strip()
+      if gabung:
+        return gabung
+
+  return "Gagal membaca hasil analisa multi-TF dari model GPT."
 
 
 def _to_float_aman(val):
