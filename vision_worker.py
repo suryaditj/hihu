@@ -10,7 +10,6 @@ BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GATEWAY_URL = os.environ["GATEWAY_URL"]
 GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"]
 
-TICKERLAYER_API_KEY = (os.environ.get("TICKERLAYER_API_KEY") or "").strip()
 OILPRICE_API_KEY = (os.environ.get("OILPRICE_API_KEY") or "").strip()
 NEWS_US_FEED_URL = (os.environ.get("NEWS_US_FEED_URL") or "").strip()
 
@@ -202,21 +201,6 @@ def _to_float_aman(val):
     return None
 
 
-def _ekstrak_field_nested(d, keys):
-  if not isinstance(d, dict):
-    return None
-  for k in keys:
-    if k in d and d[k] is not None and str(d[k]).strip() != "":
-      return d[k]
-  for sub_key in ("data", "quote", "snapshot", "latest", "price_data"):
-    sub = d.get(sub_key)
-    if isinstance(sub, dict):
-      found = _ekstrak_field_nested(sub, keys)
-      if found is not None:
-        return found
-  return None
-
-
 def dampak_dxy_ke_pairs(perubahan_float, persen_float):
   abs_pct = abs(persen_float) if persen_float is not None else 0.0
   arah = 0
@@ -301,110 +285,99 @@ def dampak_usoil_ke_pairs(perubahan_float, persen_float):
   )
 
 
-def ambil_info_dxy_tickerlayer():
-  if not TICKERLAYER_API_KEY:
-    return (
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-        "     💵 *INFO MARKET — DXY*\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-        "ℹ️ `TICKERLAYER_API_KEY` belum diatur di environment/secrets.\n\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-    )
+def ambil_info_dxy():
+  headers = {
+      "User-Agent": (
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+          " (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+      ),
+      "Accept": "application/json",
+  }
+  endpoints = [
+      "https://query1.finance.yahoo.com/v8/finance/chart/DX-Y.NYB?interval=1d&range=5d",
+      "https://query2.finance.yahoo.com/v8/finance/chart/DX-Y.NYB?interval=1d&range=5d",
+  ]
 
-  try:
-    res = requests.get(
-        "https://api.tickerlayer.com/indices/snapshot/USDX",
-        headers={"x-api-key": TICKERLAYER_API_KEY},
-        timeout=20,
-    )
-    res.raise_for_status()
-    data = res.json()
+  last_err = None
+  for url in endpoints:
+    try:
+      res = requests.get(url, headers=headers, timeout=20)
+      res.raise_for_status()
+      payload = res.json()
+      result_list = payload.get("chart", {}).get("result") or []
+      if not result_list:
+        last_err = "Data DXY kosong dari server."
+        continue
 
-    if isinstance(data, dict) and str(data.get("success", "")).lower() == "false":
-      err_msg = (
-          data.get("error", {}).get("info")
-          if isinstance(data.get("error"), dict)
-          else data.get("error") or "Gagal ambil data USDX dari TickerLayer."
+      meta = result_list[0].get("meta") or {}
+      harga_f = _to_float_aman(meta.get("regularMarketPrice"))
+      prev_f = _to_float_aman(
+          meta.get("chartPreviousClose") or meta.get("previousClose")
       )
+
+      # Fallback dari array close jika previousClose belum terisi
+      if prev_f is None:
+        quotes = (
+            result_list[0].get("indicators", {}).get("quote", [{}])[0].get("close")
+            or []
+        )
+        valid_closes = [c for c in quotes if c is not None]
+        if len(valid_closes) >= 2:
+          if harga_f is None:
+            harga_f = float(valid_closes[-1])
+          prev_f = float(valid_closes[-2])
+
+      if harga_f is None:
+        last_err = "Harga DXY tidak ditemukan di respons."
+        continue
+
+      ubah_f = None
+      persen_f = None
+      if prev_f is not None and prev_f != 0:
+        ubah_f = round(harga_f - prev_f, 3)
+        persen_f = round((ubah_f / prev_f) * 100.0, 2)
+
+      arah = "➖"
+      if ubah_f is not None:
+        if ubah_f > 0:
+          arah = "🟢"
+        elif ubah_f < 0:
+          arah = "🔴"
+
+      ts = meta.get("regularMarketTime")
+      if isinstance(ts, (int, float)):
+        waktu_tampil = datetime.fromtimestamp(ts, tz=WIB_TZ).strftime(
+            "%Y-%m-%d %H:%M WIB"
+        )
+      else:
+        waktu_tampil = datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M WIB")
+
+      ubah_tampil = f"{ubah_f:+.3f}" if ubah_f is not None else "-"
+      persen_tampil = f"{persen_f:+.2f}%" if persen_f is not None else "-"
+      dampak = dampak_dxy_ke_pairs(ubah_f, persen_f)
+
       return (
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     💵 *INFO MARKET — DXY*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-          f"⚠️ {err_msg}\n\n"
+          f"{arah} *Simbol* : US Dollar Index (`DXY`)\n"
+          f"💰 *Harga* : {harga_f:.2f}\n"
+          f"📊 *Perubahan* : {ubah_tampil} ({persen_tampil})\n"
+          f"🕒 *Update* : {waktu_tampil}\n\n"
+          "📌 *Dampak ke XAUUSD & BTCUSD* :\n"
+          f"• {dampak}\n\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
       )
+    except Exception as e:
+      last_err = e
 
-    nama = _ekstrak_field_nested(data, ["name", "title", "symbol"]) or "US Dollar Index (USDX)"
-    harga_raw = _ekstrak_field_nested(
-        data, ["price", "last", "close", "value", "index_value"]
-    )
-    perubahan_raw = _ekstrak_field_nested(
-        data, ["change", "diff", "point_change"]
-    )
-    persen_raw = _ekstrak_field_nested(
-        data, ["change_percent", "percent_change", "pct_change"]
-    )
-    waktu_raw = _ekstrak_field_nested(
-        data, ["updated_at", "timestamp", "datetime", "last_updated"]
-    )
-
-    harga_f = _to_float_aman(harga_raw)
-    ubah_f = _to_float_aman(perubahan_raw)
-    persen_f = _to_float_aman(persen_raw)
-
-    if ubah_f is None and harga_f is not None:
-      prev_raw = _ekstrak_field_nested(
-          data, ["previous_close", "prev_close", "open"]
-      )
-      prev_f = _to_float_aman(prev_raw)
-      if prev_f is not None and prev_f != 0:
-        ubah_f = round(harga_f - prev_f, 4)
-        if persen_f is None:
-          persen_f = round((ubah_f / prev_f) * 100.0, 2)
-
-    if persen_f is None and ubah_f is not None and harga_f is not None:
-      dasar = harga_f - ubah_f
-      if dasar != 0:
-        persen_f = round((ubah_f / dasar) * 100.0, 2)
-
-    arah = "➖"
-    if ubah_f is not None:
-      if ubah_f > 0:
-        arah = "🟢"
-      elif ubah_f < 0:
-        arah = "🔴"
-    elif persen_f is not None:
-      if persen_f > 0:
-        arah = "🟢"
-      elif persen_f < 0:
-        arah = "🔴"
-
-    harga_tampil = f"{harga_f:.2f}" if harga_f is not None else (str(harga_raw) if harga_raw is not None else "-")
-    ubah_tampil = f"{ubah_f:+.4f}" if ubah_f is not None else (str(perubahan_raw) if perubahan_raw is not None else "-")
-    persen_tampil = f"{persen_f:+.2f}%" if persen_f is not None else (str(persen_raw) if persen_raw is not None else "-")
-    waktu_tampil = str(waktu_raw) if waktu_raw is not None else datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M WIB")
-    dampak = dampak_dxy_ke_pairs(ubah_f, persen_f)
-
-    return (
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-        "     💵 *INFO MARKET — DXY*\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-        f"{arah} *Simbol* : {nama} (`USDX`)\n"
-        f"💰 *Harga* : {harga_tampil}\n"
-        f"📊 *Perubahan* : {ubah_tampil} ({persen_tampil})\n"
-        f"🕒 *Update* : {waktu_tampil}\n\n"
-        "📌 *Dampak ke XAUUSD & BTCUSD* :\n"
-        f"• {dampak}\n\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-    )
-  except Exception as e:
-    return (
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-        "     💵 *INFO MARKET — DXY*\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-        f"⚠️ Gagal mengambil data TickerLayer USDX: {e}\n\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-    )
+  return (
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      "     💵 *INFO MARKET — DXY*\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+      f"⚠️ Gagal mengambil data DXY: {last_err}\n\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  )
 
 
 def ambil_info_usoil_oilprice():
@@ -449,7 +422,11 @@ def ambil_info_usoil_oilprice():
     harga_raw = data_obj.get("price")
     ubah_raw = data_obj.get("change_24h") or data_obj.get("change")
     persen_raw = data_obj.get("change_24h_percent") or data_obj.get("percent_change")
-    waktu_raw = data_obj.get("created_at") or data_obj.get("updated_at") or data_obj.get("timestamp")
+    waktu_raw = (
+        data_obj.get("created_at")
+        or data_obj.get("updated_at")
+        or data_obj.get("timestamp")
+    )
 
     harga_f = _to_float_aman(harga_raw)
     ubah_f = _to_float_aman(ubah_raw)
@@ -472,10 +449,32 @@ def ambil_info_usoil_oilprice():
       elif persen_f < 0:
         arah = "🔴"
 
-    harga_tampil = f"{harga_f:.2f}" if harga_f is not None else (str(harga_raw) if harga_raw is not None else "-")
-    ubah_tampil = f"{ubah_f:+.2f}" if ubah_f is not None else (str(ubah_raw) if ubah_raw is not None else "-")
-    persen_tampil = f"{persen_f:+.2f}%" if persen_f is not None else (str(persen_raw) if persen_raw is not None else "-")
-    waktu_tampil = str(waktu_raw) if waktu_raw is not None else datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M WIB")
+    harga_tampil = (
+        f"{harga_f:.2f}"
+        if harga_f is not None
+        else (str(harga_raw) if harga_raw is not None else "-")
+    )
+    ubah_tampil = (
+        f"{ubah_f:+.2f}"
+        if ubah_f is not None
+        else (str(ubah_raw) if ubah_raw is not None else "-")
+    )
+    persen_tampil = (
+        f"{persen_f:+.2f}%"
+        if persen_f is not None
+        else (str(persen_raw) if persen_raw is not None else "-")
+    )
+
+    dt_wib = parse_ke_wib_datetime(str(waktu_raw)) if waktu_raw else None
+    waktu_tampil = (
+        dt_wib.strftime("%Y-%m-%d %H:%M WIB")
+        if dt_wib
+        else (
+            str(waktu_raw)
+            if waktu_raw is not None
+            else datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M WIB")
+        )
+    )
     dampak = dampak_usoil_ke_pairs(ubah_f, persen_f)
 
     return (
@@ -660,7 +659,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
 
 def ambil_info_non_vision(topik):
   if topik == "DXY":
-    return ambil_info_dxy_tickerlayer()
+    return ambil_info_dxy()
   if topik == "USOIL":
     return ambil_info_usoil_oilprice()
   return ambil_berita_ekonomi_us_tanpa_ai()
