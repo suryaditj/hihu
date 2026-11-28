@@ -7,7 +7,10 @@ import xml.etree.ElementTree as ET
 import requests
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-GATEWAY_URL = os.environ["GATEWAY_URL"].strip()
+GATEWAY_URL = (
+    os.environ.get("GATEWAY_URL")
+    or "https://api.relayrouter.ai/v1/chat/completions"
+).strip()
 GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"].strip()
 
 GATEWAY_FALLBACK_URL = (
@@ -15,8 +18,8 @@ GATEWAY_FALLBACK_URL = (
 ).strip()
 
 GATEWAY_MODEL = (
-    os.environ.get("GATEWAY_MODEL") or "gemini-3.1-pro-preview"
-).strip() or "gemini-3.1-pro-preview"
+    os.environ.get("GATEWAY_MODEL") or "claude-opus-5-5"
+).strip() or "claude-opus-5-5"
 FALLBACK_VISION_MODEL = (
     os.environ.get("FALLBACK_VISION_MODEL") or "gemini-3.5-flash-lite"
 ).strip() or "gemini-3.5-flash-lite"
