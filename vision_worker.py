@@ -141,18 +141,21 @@ def analisa_vision_multi(img_bytes_list, pair):
       " menggunakan SMC / SND / SNR / FVG / BOS. Identifikasi timeframe tiap"
       " gambar, selaraskan arah struktur dari TF besar ke TF kecil, lalu tulis"
       " hasil yang rapi, ringkas, dan jelas PERSIS dengan format berikut"
-      " (WAJIB angka bulat tanpa desimal pada level harga, dan JANGAN meniru"
-      " kalimat contoh statis pada Catatan Entry):\n"
+      " (WAJIB angka bulat tanpa desimal pada level harga, gunakan 🔴 SELL,"
+      " 🟢 BUY, atau 🟡 WAIT sesuai arah, isi Propabilitas dengan estimasi"
+      " keakuratan pembacaan chart dalam persen bulat misal 68%, dan JANGAN"
+      " meniru kalimat contoh statis pada Catatan Entry):\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     📈 *{pair}* — *MULTI-TF ({jumlah_tf} CHART) ANALYSIS*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-      "▶️ *SINYAL* :🟢 BUY / 🔴 SELL / 🟡 WAIT\n"
+      "🛜 *SINYAL* : 🔴  SELL\n"
       "🕒 *Timeframe* : [daftar TF terdeteksi, misal H1 & M15 & M5]\n"
       "🎯 *Area Entry* : [range atau level angka bulat]\n"
       "🛑 *SL* : [range angka bulat, misal 59550 - 59500]\n"
       "🏆 *TP 1* : [angka bulat]\n"
       "🏆 *TP 2* : [angka bulat]\n"
       "🏆 *TP 3* : [angka bulat]\n\n"
+      "🔰 *Propabilitas* : [angka]%\n"
       "📌 *Reason Entry* :\n"
       "[1-2 kalimat singkat konfluensi struktur/level lintas TF yang"
       " terlihat di chart]\n\n"
@@ -475,7 +478,6 @@ def ambil_info_usoil_oilprice():
     ubah_f = _to_float_aman(ubah_raw)
     persen_f = _to_float_aman(persen_raw)
 
-    # Jika OilPriceAPI tidak menyertakan field perubahan, hitung dari referensi harga penutupan WTI sebelumnya
     if (ubah_f is None or persen_f is None) and harga_f is not None:
       prev_ref, _ = _ambil_referensi_wti_yahoo()
       if prev_ref is not None and prev_ref != 0:
