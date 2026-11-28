@@ -35,6 +35,10 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
           GATEWAY_API_KEY: ${{ secrets.GATEWAY_API_KEY }}
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+          TWELVE_DXY_SYMBOL: ${{ secrets.TWELVE_DXY_SYMBOL }}
+          TWELVE_USOIL_SYMBOL: ${{ secrets.TWELVE_USOIL_SYMBOL }}
+          NEWS_US_FEED_URL: ${{ secrets.NEWS_US_FEED_URL }}
           MAX_RUNTIME_MINUTES: ${{ inputs.max_runtime_minutes || '350' }}
           POLL_INTERVAL_SECONDS: "10"
         run: python vision_worker.py
