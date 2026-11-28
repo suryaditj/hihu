@@ -35,7 +35,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
           GATEWAY_API_KEY: ${{ secrets.GATEWAY_API_KEY }}
-          TICKERLAYER_API_KEY: ${{ secrets.TICKERLAYER_API_KEY }}
+          GATEWAY_MODEL: ${{ secrets.GATEWAY_MODEL }}
           OILPRICE_API_KEY: ${{ secrets.OILPRICE_API_KEY }}
           NEWS_US_FEED_URL: ${{ secrets.NEWS_US_FEED_URL }}
           MAX_RUNTIME_MINUTES: ${{ inputs.max_runtime_minutes || '350' }}
