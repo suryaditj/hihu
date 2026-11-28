@@ -145,7 +145,10 @@ def pilih_tf_kb(pair):
               {"text": "2TF", "callback_data": f"tf_2_{pair}"},
               {"text": "3TF", "callback_data": f"tf_3_{pair}"},
           ],
-          [{"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"}],
+          [
+              {"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"},
+              {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
+          ],
       ]
   }
 
@@ -160,7 +163,10 @@ def antrean_tf_kb(pair, target_tf):
               },
               {"text": "🔄 Ubah TF", "callback_data": f"market_{pair}"},
           ],
-          [{"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"}],
+          [
+              {"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"},
+              {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
+          ],
       ]
   }
 
@@ -173,7 +179,7 @@ def hasil_kb(pair):
                   "text": f"📸 Analisa {pair} Lagi",
                   "callback_data": f"market_{pair}",
               },
-              {"text": "🔄 Ganti Pair", "callback_data": "menu_utama"},
+              {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
           ],
           [
               {"text": "📊 XAU 24 Jam", "callback_data": "info_XAU_24H"},
@@ -1034,6 +1040,19 @@ def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
   resp.raise_for_status()
 
 
+def hapus_pesan(chat_id, message_id):
+  if not chat_id or not message_id:
+    return
+  try:
+    requests.post(
+        f"{TG_API}/deleteMessage",
+        json={"chat_id": chat_id, "message_id": message_id},
+        timeout=15,
+    )
+  except Exception:
+    pass
+
+
 def cek_notifikasi_otomatis_wib():
   sekarang_wib = datetime.now(WIB_TZ)
   slot_jam = sekarang_wib.strftime("%H:%M")
@@ -1081,7 +1100,7 @@ def jalankan_analisa_antrean(user_id):
   pair = antrean["pair"]
   photos = antrean["photos"]
 
-  kirim_pesan(chat_id, f"({pair})Tunggu, sedang menganalisa......")
+  kirim_pesan(chat_id, "🔎 Mohon Tunggu, sedang menganalisa.....")
   hasil = analisa_vision_multi(photos, pair)
   kirim_pesan(chat_id, hasil, hasil_kb(pair), parse_mode="Markdown")
 
@@ -1151,23 +1170,15 @@ def proses_sekali(offset):
         antrean["target_tf"] = target_tf
         antrean["photos"].append(img_bytes)
 
-        jumlah = len(antrean["photos"])
-        if jumlah >= target_tf:
+        if len(antrean["photos"]) >= target_tf:
           jalankan_analisa_antrean(user_id)
-        else:
-          sisa = target_tf - jumlah
-          kirim_pesan(
-              chat_id,
-              f"📥 Foto {jumlah}/{target_tf} (*{pair}*) diterima. Kirimkan"
-              f" {sisa} foto lagi.",
-              antrean_tf_kb(pair, target_tf),
-              parse_mode="Markdown",
-          )
 
     elif "callback_query" in item:
       cb = item["callback_query"]
       cb_id = cb["id"]
-      chat_id = cb["message"]["chat"]["id"]
+      cb_msg = cb.get("message") or {}
+      chat_id = cb_msg.get("chat", {}).get("id")
+      cb_msg_id = cb_msg.get("message_id")
       user_id = cb["from"]["id"]
       data_cb = cb["data"]
       save_active_chat(chat_id)
@@ -1202,6 +1213,7 @@ def proses_sekali(offset):
         )
 
       elif data_cb.startswith("tf_"):
+        hapus_pesan(chat_id, cb_msg_id)
         bagian = data_cb.split("_", 2)
         target_tf = int(bagian[1])
         pair = bagian[2] if len(bagian) > 2 else user_market.get(user_id, "BTCUSD")
@@ -1215,13 +1227,12 @@ def proses_sekali(offset):
         }
         kirim_pesan(
             chat_id,
-            f"✅ Mode *{target_tf}TF* (*{pair}*) dipilih.\nKirimkan {target_tf}"
-            " foto Timeframe market",
+            f"Silahkan kirim {target_tf} TF market",
             antrean_tf_kb(pair, target_tf),
-            parse_mode="Markdown",
         )
 
       elif data_cb.startswith("reset_tf_"):
+        hapus_pesan(chat_id, cb_msg_id)
         bagian = data_cb.split("_", 3)
         target_tf = int(bagian[2]) if len(bagian) > 2 else user_tf_target.get(user_id, 1)
         pair = bagian[3] if len(bagian) > 3 else user_market.get(user_id, "BTCUSD")
@@ -1235,10 +1246,8 @@ def proses_sekali(offset):
         }
         kirim_pesan(
             chat_id,
-            f"🗑️ Antrean *{pair}* (*{target_tf}TF*) direset.\nKirimkan"
-            f" {target_tf} foto Timeframe market",
+            f"Silahkan kirim {target_tf} TF market",
             antrean_tf_kb(pair, target_tf),
-            parse_mode="Markdown",
         )
 
       elif data_cb.startswith("info_"):
