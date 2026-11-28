@@ -18,8 +18,8 @@ GATEWAY_MODEL = (
     os.environ.get("GATEWAY_MODEL") or "gemini-3.1-pro-preview"
 ).strip() or "gemini-3.1-pro-preview"
 FALLBACK_VISION_MODEL = (
-    os.environ.get("FALLBACK_VISION_MODEL") or "gemini-3-flash-preview"
-).strip() or "gemini-3-flash-preview"
+    os.environ.get("FALLBACK_VISION_MODEL") or "gemini-3.5-flash-lite"
+).strip() or "gemini-3.5-flash-lite"
 
 OILPRICE_API_KEY = (os.environ.get("OILPRICE_API_KEY") or "").strip()
 NEWS_US_FEED_URL = (os.environ.get("NEWS_US_FEED_URL") or "").strip()
@@ -113,6 +113,12 @@ TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
 OFFSET_FILE = "last_update_id.txt"
 ACTIVE_CHATS_FILE = "active_chats.txt"
+SEEN_USERS_FILE = "seen_users.txt"
+
+TEKS_MENU_STANDAR = (
+    "📊 *PRIME CALL ANALYSIS*\n"
+    "Pilih menu di tombol bawah:"
+)
 
 FOOTER_TEKS = (
     "*Bot Analysis By : Mas Asrin*\n"
@@ -130,16 +136,44 @@ def bersihkan_nama_tg(raw_name):
   return bersih or "Trader"
 
 
-def format_sapaan_start(from_user):
-  nama = bersihkan_nama_tg(
-      (from_user or {}).get("first_name")
-      or (from_user or {}).get("username")
-      or "Trader"
-  )
-  return (
-      f"Halo *{nama}*, selamat datang di *PRIME CALL ANALYSIS*.\n"
-      "Pilih menu di tombol bawah:"
-  )
+def load_seen_users():
+  seen = set()
+  if os.path.exists(SEEN_USERS_FILE):
+    with open(SEEN_USERS_FILE, "r", encoding="utf-8") as f:
+      for baris in f:
+        uid = baris.strip()
+        if uid:
+          seen.add(uid)
+  return seen
+
+
+def mark_user_seen(user_id):
+  uid = str(user_id).strip()
+  if not uid:
+    return
+  seen = load_seen_users()
+  if uid not in seen:
+    seen.add(uid)
+    with open(SEEN_USERS_FILE, "w", encoding="utf-8") as f:
+      for item in sorted(seen):
+        f.write(f"{item}\n")
+
+
+def ambil_teks_start_user(user_id, from_user):
+  uid = str(user_id).strip()
+  seen = load_seen_users()
+  if uid and uid not in seen:
+    mark_user_seen(uid)
+    nama = bersihkan_nama_tg(
+        (from_user or {}).get("first_name")
+        or (from_user or {}).get("username")
+        or "Trader"
+    )
+    return (
+        f"Halo {nama}, selamat datang di PRIME CALL ANALYSIS.\n"
+        "Pilih menu di tombol bawah:"
+    )
+  return TEKS_MENU_STANDAR
 
 
 def menu_utama_kb():
@@ -273,6 +307,9 @@ def tempel_footer(teks):
 
 def bersihkan_teks_akhir_vision(teks):
   teks = (teks or "").strip()
+  idx_kartu = teks.find("⚡━━━━━━━━━━━━━━━━━━━━━━⚡")
+  if idx_kartu != -1:
+    teks = teks[idx_kartu:].strip()
   teks = re.sub(
       r"(?:\n\s*Chart TF #\d+\s*:[^\n]*)+(?:\s*⚡━+⚡)?\s*$",
       "",
@@ -298,7 +335,9 @@ def _ekstrak_teks_dari_respons(data):
       gabung = "".join(
           part.get("text", "")
           for part in teks
-          if isinstance(part, dict) and part.get("type") == "text"
+          if isinstance(part, dict)
+          and part.get("type") == "text"
+          and not part.get("thought")
       ).strip()
       if gabung:
         return gabung
@@ -306,13 +345,24 @@ def _ekstrak_teks_dari_respons(data):
   candidates = data.get("candidates") or []
   if candidates:
     parts = ((candidates[0].get("content") or {}).get("parts")) or []
-    gabung = "".join(
+    non_thought_parts = [
+        part.get("text", "")
+        for part in parts
+        if isinstance(part, dict)
+        and isinstance(part.get("text"), str)
+        and not part.get("thought")
+    ]
+    gabung_final = "".join(non_thought_parts).strip()
+    if gabung_final:
+      return gabung_final
+
+    gabung_semua = "".join(
         part.get("text", "")
         for part in parts
         if isinstance(part, dict) and isinstance(part.get("text"), str)
     ).strip()
-    if gabung:
-      return gabung
+    if gabung_semua:
+      return gabung_semua
 
   return ""
 
@@ -1219,7 +1269,7 @@ def proses_sekali(offset):
         user_tf_target.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            format_sapaan_start(from_user),
+            ambil_teks_start_user(user_id, from_user),
             menu_utama_kb(),
             parse_mode="Markdown",
         )
@@ -1291,7 +1341,7 @@ def proses_sekali(offset):
         user_photo_queue.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            format_sapaan_start(from_user),
+            TEKS_MENU_STANDAR,
             menu_utama_kb(),
             parse_mode="Markdown",
         )
