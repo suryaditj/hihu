@@ -131,9 +131,7 @@ TEKS_MENU_STANDAR = (
     "Pilih menu di tombol bawah:"
 )
 
-FOOTER_TEKS = (
-    "_prime call_ v1™
-)
+FOOTER_TEKS = ("_prime call_ v1™)
 
 user_market = {}
 user_tf_target = {}
