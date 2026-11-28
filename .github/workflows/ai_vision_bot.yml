@@ -3,14 +3,6 @@ name: AI Vision Chart Worker
 on:
   workflow_dispatch:
     inputs:
-      pair:
-        description: "Market pair (BTCUSD atau XAUUSD)"
-        required: true
-        default: "BTCUSD"
-        type: choice
-        options:
-          - BTCUSD
-          - XAUUSD
       max_runtime_minutes:
         description: "Durasi loop internal (menit, maks 350)"
         required: false
@@ -43,7 +35,6 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
           GATEWAY_API_KEY: ${{ secrets.GATEWAY_API_KEY }}
-          MARKET_PAIR: ${{ inputs.pair || 'BTCUSD' }}
           MAX_RUNTIME_MINUTES: ${{ inputs.max_runtime_minutes || '350' }}
           POLL_INTERVAL_SECONDS: "10"
         run: python vision_worker.py
