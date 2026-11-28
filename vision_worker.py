@@ -33,7 +33,15 @@ ALERT_CHAT_IDS_RAW = (
 ).strip()
 
 MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
-POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
+POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "2"))
+TG_POLL_TIMEOUT_SECONDS = int(os.environ.get("TG_POLL_TIMEOUT_SECONDS", "6"))
+INFO_REQ_TIMEOUT_SECONDS = int(os.environ.get("INFO_REQ_TIMEOUT_SECONDS", "7"))
+PRIMARY_VISION_TIMEOUT_SECONDS = int(
+    os.environ.get("PRIMARY_VISION_TIMEOUT_SECONDS", "35")
+)
+FALLBACK_VISION_TIMEOUT_SECONDS = int(
+    os.environ.get("FALLBACK_VISION_TIMEOUT_SECONDS", "30")
+)
 
 DEFAULT_NEWS_US_URL = (
     "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
@@ -370,7 +378,9 @@ def _ekstrak_teks_dari_respons(data):
   return ""
 
 
-def _panggil_endpoint_vision(endpoint_url, model_name, prompt, img_bytes_list):
+def _panggil_endpoint_vision(
+    endpoint_url, model_name, prompt, img_bytes_list, timeout_sec
+):
   if not endpoint_url:
     raise ValueError("Endpoint URL kosong")
 
@@ -413,7 +423,9 @@ def _panggil_endpoint_vision(endpoint_url, model_name, prompt, img_bytes_list):
         "messages": [{"role": "user", "content": content}],
     }
 
-  res = requests.post(endpoint_url, headers=headers, json=payload, timeout=90)
+  res = requests.post(
+      endpoint_url, headers=headers, json=payload, timeout=timeout_sec
+  )
   res.raise_for_status()
   teks = _ekstrak_teks_dari_respons(res.json())
   if not teks:
@@ -468,13 +480,21 @@ def analisa_vision_multi(img_bytes_list, pair):
 
   try:
     return _panggil_endpoint_vision(
-        GATEWAY_URL, GATEWAY_MODEL, prompt, img_bytes_list
+        GATEWAY_URL,
+        GATEWAY_MODEL,
+        prompt,
+        img_bytes_list,
+        PRIMARY_VISION_TIMEOUT_SECONDS,
     )
   except Exception as err_utama:
     print(f"Fallback dari model utama ({GATEWAY_MODEL}) karena:", err_utama)
     try:
       return _panggil_endpoint_vision(
-          url_cadangan, FALLBACK_VISION_MODEL, prompt, img_bytes_list
+          url_cadangan,
+          FALLBACK_VISION_MODEL,
+          prompt,
+          img_bytes_list,
+          FALLBACK_VISION_TIMEOUT_SECONDS,
       )
     except Exception as err_cadangan:
       print(
@@ -511,7 +531,9 @@ def _ambil_referensi_wti_yahoo():
   ]
   for url in endpoints:
     try:
-      res = requests.get(url, headers=headers, timeout=15)
+      res = requests.get(
+          url, headers=headers, timeout=INFO_REQ_TIMEOUT_SECONDS
+      )
       res.raise_for_status()
       payload = res.json()
       result_list = payload.get("chart", {}).get("result") or []
@@ -556,7 +578,9 @@ def ambil_ringkasan_xauusd_24jam():
     for tmpl in endpoints_tmpl:
       url = tmpl.format(sym=sym)
       try:
-        res = requests.get(url, headers=headers, timeout=20)
+        res = requests.get(
+            url, headers=headers, timeout=INFO_REQ_TIMEOUT_SECONDS
+        )
         res.raise_for_status()
         payload = res.json()
         result_list = payload.get("chart", {}).get("result") or []
@@ -795,7 +819,9 @@ def ambil_info_dxy():
   last_err = None
   for url in endpoints:
     try:
-      res = requests.get(url, headers=headers, timeout=20)
+      res = requests.get(
+          url, headers=headers, timeout=INFO_REQ_TIMEOUT_SECONDS
+      )
       res.raise_for_status()
       payload = res.json()
       result_list = payload.get("chart", {}).get("result") or []
@@ -891,7 +917,7 @@ def ambil_info_usoil_oilprice():
             "Authorization": f"Token {OILPRICE_API_KEY}",
             "Content-Type": "application/json",
         },
-        timeout=20,
+        timeout=INFO_REQ_TIMEOUT_SECONDS,
     )
     res.raise_for_status()
     payload = res.json()
@@ -1055,7 +1081,9 @@ def ambil_berita_ekonomi_us_tanpa_ai():
   sekarang_wib = datetime.now(WIB_TZ)
 
   try:
-    res = requests.get(url, headers=headers, timeout=20)
+    res = requests.get(
+        url, headers=headers, timeout=INFO_REQ_TIMEOUT_SECONDS
+    )
     res.raise_for_status()
     konten = res.text.strip()
   except Exception as e:
@@ -1180,10 +1208,10 @@ def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
     body["parse_mode"] = parse_mode
   if reply_markup:
     body["reply_markup"] = reply_markup
-  resp = requests.post(f"{TG_API}/sendMessage", json=body, timeout=30)
+  resp = requests.post(f"{TG_API}/sendMessage", json=body, timeout=15)
   if resp.status_code == 400 and parse_mode:
     body.pop("parse_mode", None)
-    resp = requests.post(f"{TG_API}/sendMessage", json=body, timeout=30)
+    resp = requests.post(f"{TG_API}/sendMessage", json=body, timeout=15)
   resp.raise_for_status()
 
 
@@ -1194,7 +1222,7 @@ def hapus_pesan(chat_id, message_id):
     requests.post(
         f"{TG_API}/deleteMessage",
         json={"chat_id": chat_id, "message_id": message_id},
-        timeout=15,
+        timeout=8,
     )
   except Exception:
     pass
@@ -1254,7 +1282,9 @@ def jalankan_analisa_antrean(user_id):
 
 def proses_sekali(offset):
   updates = requests.get(
-      f"{TG_API}/getUpdates", params={"offset": offset, "timeout": 10}, timeout=20
+      f"{TG_API}/getUpdates",
+      params={"offset": offset, "timeout": TG_POLL_TIMEOUT_SECONDS},
+      timeout=TG_POLL_TIMEOUT_SECONDS + 6,
   ).json()
 
   for item in updates.get("result", []):
@@ -1299,10 +1329,10 @@ def proses_sekali(offset):
 
         file_id = msg["photo"][-1]["file_id"]
         file_info = requests.get(
-            f"{TG_API}/getFile", params={"file_id": file_id}, timeout=20
+            f"{TG_API}/getFile", params={"file_id": file_id}, timeout=12
         ).json()
         file_path = file_info["result"]["file_path"]
-        img_bytes = requests.get(f"{TG_FILE_API}/{file_path}", timeout=30).content
+        img_bytes = requests.get(f"{TG_FILE_API}/{file_path}", timeout=15).content
 
         antrean = user_photo_queue.setdefault(
             user_id,
@@ -1332,11 +1362,14 @@ def proses_sekali(offset):
       data_cb = cb["data"]
       save_active_chat(chat_id)
 
-      requests.post(
-          f"{TG_API}/answerCallbackQuery",
-          json={"callback_query_id": cb_id},
-          timeout=15,
-      )
+      try:
+        requests.post(
+            f"{TG_API}/answerCallbackQuery",
+            json={"callback_query_id": cb_id},
+            timeout=6,
+        )
+      except Exception:
+        pass
 
       if data_cb == "menu_utama":
         user_market.pop(user_id, None)
