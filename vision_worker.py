@@ -6,6 +6,12 @@ import requests
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GATEWAY_URL = os.environ["GATEWAY_URL"]
 GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"]
+
+TWELVE_DATA_API_KEY = os.environ.get("TWELVE_DATA_API_KEY", "").strip()
+DXY_SYMBOL = os.environ.get("TWELVE_DXY_SYMBOL", "DXY").strip()
+USOIL_SYMBOL = os.environ.get("TWELVE_USOIL_SYMBOL", "WTI/USD").strip()
+NEWS_US_FEED_URL = os.environ.get("NEWS_US_FEED_URL", "").strip()
+
 MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
 POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
 BATCH_WAIT_SECONDS = int(os.environ.get("BATCH_WAIT_SECONDS", "12"))
@@ -15,28 +21,39 @@ TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
 OFFSET_FILE = "last_update_id.txt"
 
-# State per user_id:
-# user_market[user_id] = "XAUUSD" / "BTCUSD"
-# user_photo_queue[user_id] = {"chat_id": int, "pair": str, "photos": [bytes, ...], "last_added": float}
 user_market = {}
 user_photo_queue = {}
 
 
 def menu_utama_kb():
   return {
-      "inline_keyboard": [[
-          {"text": "🥇 XAUUSD", "callback_data": "market_XAUUSD"},
-          {"text": "₿ BTCUSD", "callback_data": "market_BTCUSD"},
-      ]]
+      "inline_keyboard": [
+          [
+              {"text": "🥇 XAUUSD", "callback_data": "market_XAUUSD"},
+              {"text": "₿ BTCUSD", "callback_data": "market_BTCUSD"},
+          ],
+          [
+              {"text": "💵 DXY", "callback_data": "info_DXY"},
+              {"text": "🛢️ USOIL", "callback_data": "info_USOIL"},
+          ],
+          [{"text": "📰 Berita Ekonomi US", "callback_data": "info_NEWS_US"}],
+      ]
   }
 
 
 def tunggu_foto_kb(pair):
   return {
-      "inline_keyboard": [[
-          {"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"},
-          {"text": f"📸 {pair}", "callback_data": f"market_{pair}"},
-      ]]
+      "inline_keyboard": [
+          [
+              {"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"},
+              {"text": f"📸 {pair}", "callback_data": f"market_{pair}"},
+          ],
+          [
+              {"text": "💵 DXY", "callback_data": "info_DXY"},
+              {"text": "🛢️ USOIL", "callback_data": "info_USOIL"},
+              {"text": "📰 Berita US", "callback_data": "info_NEWS_US"},
+          ],
+      ]
   }
 
 
@@ -66,7 +83,12 @@ def hasil_kb(pair):
                   "callback_data": f"market_{pair}",
               },
               {"text": "🔄 Ganti Pair", "callback_data": "menu_utama"},
-          ]
+          ],
+          [
+              {"text": "💵 DXY", "callback_data": "info_DXY"},
+              {"text": "🛢️ USOIL", "callback_data": "info_USOIL"},
+              {"text": "📰 Berita US", "callback_data": "info_NEWS_US"},
+          ],
       ]
   }
 
@@ -140,6 +162,110 @@ def analisa_vision_multi(img_bytes_list, pair):
   return "Gagal membaca hasil analisa multi-TF dari model."
 
 
+def ambil_quote_twelve_data(symbol):
+  if not TWELVE_DATA_API_KEY:
+    return None, "TWELVE_DATA_API_KEY belum diatur di environment/secrets."
+
+  res = requests.get(
+      "https://api.twelvedata.com/quote",
+      params={"symbol": symbol, "apikey": TWELVE_DATA_API_KEY},
+      timeout=20,
+  )
+  res.raise_for_status()
+  data = res.json()
+
+  if isinstance(data, dict) and data.get("status") == "error":
+    return None, data.get("message", f"Gagal ambil data simbol {symbol}.")
+
+  return data, None
+
+
+def format_quote_twelve_data(judul, symbol, data):
+  harga = data.get("close") or data.get("price") or "-"
+  perubahan = data.get("change") or "-"
+  persen = data.get("percent_change") or "-"
+  waktu = data.get("datetime") or "-"
+  nama = data.get("name") or symbol
+
+  arah = "➖"
+  try:
+    if float(perubahan) > 0:
+      arah = "🟢"
+    elif float(perubahan) < 0:
+      arah = "🔴"
+  except (TypeError, ValueError):
+    pass
+
+  return (
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      f"     {judul}\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+      f"{arah} *Simbol* : {nama} (`{symbol}`)\n"
+      f"💰 *Harga* : {harga}\n"
+      f"📊 *Perubahan* : {perubahan} ({persen}%)\n"
+      f"🕒 *Update* : {waktu}\n\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  )
+
+
+def ambil_info_non_vision(topik):
+  if topik in ("DXY", "USOIL"):
+    judul = "💵 *INFO MARKET — DXY*" if topik == "DXY" else "🛢️ *INFO MARKET — USOIL*"
+    symbol = DXY_SYMBOL if topik == "DXY" else USOIL_SYMBOL
+    try:
+      data, err = ambil_quote_twelve_data(symbol)
+      if err:
+        return (
+            "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+            f"     {judul}\n"
+            "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+            f"ℹ️ {err}\n\n"
+            "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+        )
+      return format_quote_twelve_data(judul, symbol, data)
+    except Exception as e:
+      return (
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+          f"     {judul}\n"
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+          f"⚠️ Gagal mengambil data Twelve Data: {e}\n\n"
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+      )
+
+  if not NEWS_US_FEED_URL:
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     📰 *BERITA EKONOMI US*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        "ℹ️ Token AI Vision difokuskan khusus untuk analisa chart agar hemat.\n"
+        "Atur `NEWS_US_FEED_URL` di env workflow jika ingin menampilkan feed"
+        " berita tanpa token AI.\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
+
+  try:
+    res = requests.get(NEWS_US_FEED_URL, timeout=20)
+    res.raise_for_status()
+    cuplikan = res.text.strip().replace("\r", " ")
+    if len(cuplikan) > 1200:
+      cuplikan = cuplikan[:1200] + "..."
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     📰 *BERITA EKONOMI US*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        f"{cuplikan}\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
+  except Exception as e:
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     📰 *BERITA EKONOMI US*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        f"⚠️ Gagal mengambil data feed: {e}\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
+
+
 def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
   body = {"chat_id": chat_id, "text": text[:4000]}
   if parse_mode:
@@ -201,7 +327,7 @@ def proses_sekali(offset):
         user_photo_queue.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            "📊 *ANALISA CHART AI VISION (MULTI-TF)*\nPilih pair di tombol"
+            "📊 *ANALISA CHART AI VISION (MULTI-TF)*\nPilih menu di tombol"
             " bawah:",
             menu_utama_kb(),
             parse_mode="Markdown",
@@ -251,7 +377,6 @@ def proses_sekali(offset):
       cb = item["callback_query"]
       cb_id = cb["id"]
       chat_id = cb["message"]["chat"]["id"]
-      msg_id = cb["message"]["message_id"]
       user_id = cb["from"]["id"]
       data_cb = cb["data"]
 
@@ -264,19 +389,12 @@ def proses_sekali(offset):
       if data_cb == "menu_utama":
         user_market.pop(user_id, None)
         user_photo_queue.pop(user_id, None)
-        requests.post(
-            f"{TG_API}/editMessageText",
-            json={
-                "chat_id": chat_id,
-                "message_id": msg_id,
-                "text": (
-                    "📊 *ANALISA CHART AI VISION (MULTI-TF)*\nPilih pair di"
-                    " tombol bawah:"
-                ),
-                "parse_mode": "Markdown",
-                "reply_markup": menu_utama_kb(),
-            },
-            timeout=20,
+        kirim_pesan(
+            chat_id,
+            "📊 *ANALISA CHART AI VISION (MULTI-TF)*\nPilih menu di tombol"
+            " bawah:",
+            menu_utama_kb(),
+            parse_mode="Markdown",
         )
 
       elif data_cb.startswith("market_"):
@@ -288,19 +406,12 @@ def proses_sekali(offset):
             "photos": [],
             "last_added": time.monotonic(),
         }
-        requests.post(
-            f"{TG_API}/editMessageText",
-            json={
-                "chat_id": chat_id,
-                "message_id": msg_id,
-                "text": (
-                    f"✅ Pair *{pair}* dipilih.\n\n📸 Kirim 1–3 gambar chart"
-                    " multi-TF sekarang."
-                ),
-                "parse_mode": "Markdown",
-                "reply_markup": tunggu_foto_kb(pair),
-            },
-            timeout=20,
+        kirim_pesan(
+            chat_id,
+            f"✅ Pair *{pair}* dipilih.\n\n📸 Kirim 1–3 gambar chart"
+            " multi-TF sekarang.",
+            tunggu_foto_kb(pair),
+            parse_mode="Markdown",
         )
 
       elif data_cb == "reset_foto":
@@ -311,19 +422,12 @@ def proses_sekali(offset):
             "photos": [],
             "last_added": time.monotonic(),
         }
-        requests.post(
-            f"{TG_API}/editMessageText",
-            json={
-                "chat_id": chat_id,
-                "message_id": msg_id,
-                "text": (
-                    f"🗑️ Antrean foto *{pair}* direset.\n\n📸 Kirim ulang"
-                    " gambar chart."
-                ),
-                "parse_mode": "Markdown",
-                "reply_markup": tunggu_foto_kb(pair),
-            },
-            timeout=20,
+        kirim_pesan(
+            chat_id,
+            f"🗑️ Antrean foto *{pair}* direset.\n\n📸 Kirim ulang gambar"
+            " chart.",
+            tunggu_foto_kb(pair),
+            parse_mode="Markdown",
         )
 
       elif data_cb == "analisa_sekarang":
@@ -331,6 +435,11 @@ def proses_sekali(offset):
           jalankan_analisa_antrean(user_id)
         else:
           kirim_pesan(chat_id, "Belum ada foto chart di antrean.")
+
+      elif data_cb.startswith("info_"):
+        topik = data_cb.replace("info_", "", 1)
+        info_teks = ambil_info_non_vision(topik)
+        kirim_pesan(chat_id, info_teks, menu_utama_kb(), parse_mode="Markdown")
 
   cek_antrean_otomatis()
   save_offset(offset)
