@@ -1,6 +1,7 @@
 import base64
 import os
 import time
+import xml.etree.ElementTree as ET
 import requests
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -16,6 +17,31 @@ MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
 POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
 BATCH_WAIT_SECONDS = int(os.environ.get("BATCH_WAIT_SECONDS", "12"))
 MAX_PHOTOS_PER_BATCH = int(os.environ.get("MAX_PHOTOS_PER_BATCH", "3"))
+
+DEFAULT_NEWS_US_URL = (
+    "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
+)
+
+ISTILAH_EN_ID = {
+    "Non-Farm Employment Change": "Perubahan Pekerjaan Non-Pertanian (NFP)",
+    "Unemployment Rate": "Tingkat Pengangguran",
+    "CPI m/m": "Inflasi CPI Bulanan (m/m)",
+    "CPI y/y": "Inflasi CPI Tahunan (y/y)",
+    "Core CPI m/m": "Inflasi Inti CPI Bulanan",
+    "Core PCE Price Index m/m": "Indeks Harga PCE Inti Bulanan",
+    "Prelim GDP q/q": "PDB Awal Kuartalan (q/q)",
+    "Advance GDP q/q": "PDB Lanjutan Kuartalan (q/q)",
+    "FOMC Statement": "Pernyataan Suku Bunga The Fed (FOMC)",
+    "Federal Funds Rate": "Keputusan Suku Bunga Acuan The Fed",
+    "Fed Chair Powell Speaks": "Pidato Ketua The Fed (Powell)",
+    "Initial Jobless Claims": "Klaim Tunjangan Pengangguran Awal",
+    "Retail Sales m/m": "Penjualan Ritel Bulanan",
+    "ISM Manufacturing PMI": "Indeks Manufaktur ISM",
+    "ISM Services PMI": "Indeks Jasa ISM",
+    "High": "Tinggi",
+    "Medium": "Sedang",
+    "Low": "Rendah",
+}
 
 TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
@@ -208,6 +234,115 @@ def format_quote_twelve_data(judul, symbol, data):
   )
 
 
+def terjemahkan_istilah_us(teks):
+  hasil = teks or "-"
+  for en, id_str in ISTILAH_EN_ID.items():
+    hasil = hasil.replace(en, id_str)
+  return hasil
+
+
+def ambil_berita_ekonomi_us_tanpa_ai():
+  url = NEWS_US_FEED_URL or DEFAULT_NEWS_US_URL
+  headers = {"User-Agent": "Mozilla/5.0"}
+
+  try:
+    res = requests.get(url, headers=headers, timeout=20)
+    res.raise_for_status()
+    konten = res.text.strip()
+  except Exception as e:
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     📰 *BERITA EKONOMI US*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        f"⚠️ Gagal mengambil feed berita US: {e}\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
+
+  try:
+    data = res.json()
+    items = (
+        data
+        if isinstance(data, list)
+        else data.get("events") or data.get("data") or []
+    )
+    baris_usd = []
+    for ev in items:
+      if not isinstance(ev, dict):
+        continue
+      negara = str(ev.get("country") or ev.get("currency") or "").upper()
+      if negara and negara not in ("USD", "US", "UNITED STATES"):
+        continue
+      dampak = str(ev.get("impact") or "").strip()
+      if dampak.lower() not in ("high", "medium", ""):
+        continue
+
+      judul_raw = str(ev.get("title") or ev.get("event") or "").strip()
+      if not judul_raw:
+        continue
+      judul_id = terjemahkan_istilah_us(judul_raw)
+      dampak_id = terjemahkan_istilah_us(dampak) if dampak else "-"
+      waktu = str(ev.get("date") or ev.get("time") or "-").strip()
+      aktual = str(ev.get("actual") or "").strip()
+      forecast = str(ev.get("forecast") or "").strip()
+      previous = str(ev.get("previous") or "").strip()
+
+      detail_angka = []
+      if aktual:
+        detail_angka.append(f"Aktual: {aktual}")
+      if forecast:
+        detail_angka.append(f"Prediksi: {forecast}")
+      if previous:
+        detail_angka.append(f"Lalu: {previous}")
+
+      info_angka = f" ({', '.join(detail_angka)})" if detail_angka else ""
+      baris_usd.append(
+          f"• *{judul_id}* [Dampak: {dampak_id}]\n"
+          f"  🕒 {waktu}{info_angka}"
+      )
+
+    if baris_usd:
+      ringkasan = "\n".join(baris_usd[:10])
+      return (
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+          "     📰 *BERITA & KALENDER EKONOMI US*\n"
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+          f"{ringkasan}\n\n"
+          "💡 *Catatan:* Data USD berdampak tinggi/sedang (tanpa token AI).\n\n"
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+      )
+  except ValueError:
+    pass
+
+  try:
+    root = ET.fromstring(konten)
+    baris_rss = []
+    for item in root.findall(".//item")[:8]:
+      judul = (item.findtext("title") or "").strip()
+      if judul:
+        baris_rss.append(f"• {terjemahkan_istilah_us(judul)}")
+    if baris_rss:
+      return (
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+          "     📰 *BERITA EKONOMI US*\n"
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+          + "\n".join(baris_rss)
+          + "\n\n⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+      )
+  except ET.ParseError:
+    pass
+
+  cuplikan = konten.replace("\r", " ")
+  if len(cuplikan) > 1200:
+    cuplikan = cuplikan[:1200] + "..."
+  return (
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      "     📰 *BERITA EKONOMI US*\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+      f"{cuplikan}\n\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  )
+
+
 def ambil_info_non_vision(topik):
   if topik in ("DXY", "USOIL"):
     judul = "💵 *INFO MARKET — DXY*" if topik == "DXY" else "🛢️ *INFO MARKET — USOIL*"
@@ -232,38 +367,7 @@ def ambil_info_non_vision(topik):
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
       )
 
-  if not NEWS_US_FEED_URL:
-    return (
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-        "     📰 *BERITA EKONOMI US*\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-        "ℹ️ Token AI Vision difokuskan khusus untuk analisa chart agar hemat.\n"
-        "Atur `NEWS_US_FEED_URL` di env workflow jika ingin menampilkan feed"
-        " berita tanpa token AI.\n\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-    )
-
-  try:
-    res = requests.get(NEWS_US_FEED_URL, timeout=20)
-    res.raise_for_status()
-    cuplikan = res.text.strip().replace("\r", " ")
-    if len(cuplikan) > 1200:
-      cuplikan = cuplikan[:1200] + "..."
-    return (
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-        "     📰 *BERITA EKONOMI US*\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-        f"{cuplikan}\n\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-    )
-  except Exception as e:
-    return (
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-        "     📰 *BERITA EKONOMI US*\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-        f"⚠️ Gagal mengambil data feed: {e}\n\n"
-        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-    )
+  return ambil_berita_ekonomi_us_tanpa_ai()
 
 
 def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
