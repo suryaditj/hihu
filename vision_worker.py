@@ -131,7 +131,7 @@ TEKS_MENU_STANDAR = (
     "Pilih menu di tombol bawah:"
 )
 
-FOOTER_TEKS = ("_prime call_ v1™")
+FOOTER_TEKS = "_prime call_ v1™"
 
 user_market = {}
 user_tf_target = {}
@@ -196,8 +196,8 @@ def menu_utama_kb():
               {"text": "🕒 Sesi XAUUSD", "callback_data": "info_SESI_XAU"},
           ],
           [
-              {"text": "💵 DXY", "callback_data": "info_DXY"},
-              {"text": "🛢️ USOIL", "callback_data": "info_USOIL"},
+              {"text": "💵 Cek DXY", "callback_data": "info_DXY"},
+              {"text": "🛢️ Cek USOIL", "callback_data": "info_USOIL"},
           ],
           [{"text": "📰 Berita Ekonomi US", "callback_data": "info_NEWS_US"}],
       ]
@@ -239,6 +239,8 @@ def antrean_tf_kb(pair, target_tf):
 
 
 def hasil_kb(pair):
+  pair_lain = "BTCUSD" if pair.upper() == "XAUUSD" else "XAUUSD"
+  label_pair_lain = "₿ BTCUSD" if pair_lain == "BTCUSD" else "🥇 XAUUSD"
   return {
       "inline_keyboard": [
           [
@@ -246,16 +248,20 @@ def hasil_kb(pair):
                   "text": f"📸 Analisa {pair} Lagi",
                   "callback_data": f"market_{pair}",
               },
-              {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
+              {
+                  "text": label_pair_lain,
+                  "callback_data": f"market_{pair_lain}",
+              },
           ],
           [
               {"text": "📊 XAU 24 Jam", "callback_data": "info_XAU_24H"},
-              {"text": "🕒 Sesi XAUUSD", "callback_data": "info_SESI_XAU"},
+              {"text": "💵 Cek DXY", "callback_data": "info_DXY"},
+              {"text": "🛢️ Cek USOIL", "callback_data": "info_USOIL"},
           ],
           [
-              {"text": "💵 DXY", "callback_data": "info_DXY"},
-              {"text": "🛢️ USOIL", "callback_data": "info_USOIL"},
               {"text": "📰 Berita US", "callback_data": "info_NEWS_US"},
+              {"text": "🕒 Sesi XAUUSD", "callback_data": "info_SESI_XAU"},
+              {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
           ],
       ]
   }
@@ -313,6 +319,28 @@ def tempel_footer(teks):
   return teks
 
 
+def sisipkan_update_header(teks):
+  teks = (teks or "").strip()
+  waktu_wib = datetime.now(WIB_TZ).strftime("%H:%M WIB")
+  baris_update = f"        Update {waktu_wib}"
+
+  if f"Update {waktu_wib}" in teks or re.search(
+      r"\n\s*Update\s+\d{2}:\d{2}\s+WIB\s*\n", teks
+  ):
+    return teks
+
+  garis = "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  idx_garis_1 = teks.find(garis)
+  if idx_garis_1 != -1:
+    idx_garis_2 = teks.find(garis, idx_garis_1 + len(garis))
+    if idx_garis_2 != -1:
+      bagian_atas = teks[:idx_garis_2].rstrip()
+      bagian_bawah = teks[idx_garis_2:]
+      return f"{bagian_atas}\n{baris_update}\n{bagian_bawah}"
+
+  return f"{baris_update}\n\n{teks}"
+
+
 def bersihkan_teks_akhir_vision(teks):
   teks = (teks or "").strip()
   idx_kartu = teks.find("⚡━━━━━━━━━━━━━━━━━━━━━━⚡")
@@ -329,6 +357,7 @@ def bersihkan_teks_akhir_vision(teks):
       r"\1\n\n\2",
       teks,
   )
+  teks = sisipkan_update_header(teks)
   return tempel_footer(teks)
 
 
@@ -437,6 +466,7 @@ def analisa_vision_multi(img_bytes_list, pair):
       if jumlah_tf > 1
       else "1TF CHART ANALYSIS"
   )
+  waktu_wib = datetime.now(WIB_TZ).strftime("%H:%M WIB")
   prompt = (
       f"Analisa chart {pair} pada {jumlah_tf} gambar timeframe ini"
       " menggunakan SMC / SND / SNR / FVG / BOS. Identifikasi timeframe tiap"
@@ -454,6 +484,7 @@ def analisa_vision_multi(img_bytes_list, pair):
       " dan JANGAN menulis daftar 'Chart TF #1: ...' di akhir pesan:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     📈 *{pair}* — *{label_mode}*\n"
+      f"        Update {waktu_wib}\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
       "🛜 *SINYAL* : 🔴 SELL\n\n"
       "🕒 *Timeframe* : [daftar TF terdeteksi, misal H1 & M15 & M5]\n"
@@ -1210,6 +1241,10 @@ def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
     body.pop("parse_mode", None)
     resp = requests.post(f"{TG_API}/sendMessage", json=body, timeout=15)
   resp.raise_for_status()
+  try:
+    return (resp.json().get("result") or {}).get("message_id")
+  except Exception:
+    return None
 
 
 def hapus_pesan(chat_id, message_id):
@@ -1275,9 +1310,10 @@ def jalankan_analisa_antrean(user_id):
   pair = antrean["pair"]
   photos = antrean["photos"]
 
-  kirim_pesan(chat_id, "🔎 Mohon Tunggu, sedang menganalisa.....")
+  msg_tunggu_id = kirim_pesan(chat_id, "🔎 Mohon Tunggu, sedang menganalisa.....")
   hasil = analisa_vision_multi(photos, pair)
   kirim_pesan(chat_id, hasil, hasil_kb(pair), parse_mode="Markdown")
+  hapus_pesan(chat_id, msg_tunggu_id)
 
 
 def proses_sekali(offset):
@@ -1409,7 +1445,7 @@ def proses_sekali(offset):
         }
         kirim_pesan(
             chat_id,
-            f"Silahkan kirim {target_tf} TF market",
+            f"Silahkan kirim {target_tf} foto TimeFrime",
             antrean_tf_kb(pair, target_tf),
         )
 
@@ -1428,7 +1464,7 @@ def proses_sekali(offset):
         }
         kirim_pesan(
             chat_id,
-            f"Silahkan kirim {target_tf} TF market",
+            f"Silahkan kirim {target_tf} foto TimeFrime",
             antrean_tf_kb(pair, target_tf),
         )
 
