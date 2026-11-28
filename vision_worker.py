@@ -10,11 +10,8 @@ BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GATEWAY_URL = os.environ["GATEWAY_URL"]
 GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"]
 
-TWELVE_DATA_API_KEY = (os.environ.get("TWELVE_DATA_API_KEY") or "").strip()
-DXY_SYMBOL = (os.environ.get("TWELVE_DXY_SYMBOL") or "DXY").strip() or "DXY"
-USOIL_SYMBOL = (
-    os.environ.get("TWELVE_USOIL_SYMBOL") or "WTI/USD"
-).strip() or "WTI/USD"
+TICKERLAYER_API_KEY = (os.environ.get("TICKERLAYER_API_KEY") or "").strip()
+OILPRICE_API_KEY = (os.environ.get("OILPRICE_API_KEY") or "").strip()
 NEWS_US_FEED_URL = (os.environ.get("NEWS_US_FEED_URL") or "").strip()
 
 MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
@@ -193,64 +190,314 @@ def analisa_vision_multi(img_bytes_list, pair):
   return "Gagal membaca hasil analisa multi-TF dari model."
 
 
-def ambil_quote_twelve_data(symbols):
-  if not TWELVE_DATA_API_KEY:
-    return None, None, "TWELVE_DATA_API_KEY belum diatur di environment/secrets."
+def _to_float_aman(val):
+  if val is None:
+    return None
+  try:
+    cleaned = str(val).replace("%", "").replace(",", "").strip()
+    if not cleaned:
+      return None
+    return float(cleaned)
+  except (TypeError, ValueError):
+    return None
 
-  kandidat = [s.strip() for s in symbols if s and s.strip()]
-  if not kandidat:
-    return None, None, "Simbol kosong."
 
-  pesan_error_terakhir = None
-  for sym in kandidat:
+def _ekstrak_field_nested(d, keys):
+  if not isinstance(d, dict):
+    return None
+  for k in keys:
+    if k in d and d[k] is not None and str(d[k]).strip() != "":
+      return d[k]
+  for sub_key in ("data", "quote", "snapshot", "latest", "price_data"):
+    sub = d.get(sub_key)
+    if isinstance(sub, dict):
+      found = _ekstrak_field_nested(sub, keys)
+      if found is not None:
+        return found
+  return None
+
+
+def dampak_dxy_ke_pairs(perubahan_float, persen_float):
+  abs_pct = abs(persen_float) if persen_float is not None else 0.0
+  arah = 0
+  if perubahan_float is not None:
+    if perubahan_float > 0:
+      arah = 1
+    elif perubahan_float < 0:
+      arah = -1
+  elif persen_float is not None:
+    if persen_float > 0:
+      arah = 1
+    elif persen_float < 0:
+      arah = -1
+
+  if arah == 0 or abs_pct < 0.15:
+    return (
+        "Pergerakan DXY tergolong datar/tipis; tekanan makro ke XAUUSD dan"
+        " BTCUSD relatif netral, utamakan struktur chart masing-masing pair."
+    )
+
+  if arah > 0 and abs_pct >= 0.50:
+    return (
+        "DXY menguat cukup kuat; XAUUSD berpotensi mendapat tekanan turun dan"
+        " BTCUSD rawan tertahan atau terkoreksi bila likuiditas USD mengetat."
+    )
+  if arah > 0:
+    return (
+        "DXY menguat moderat; XAUUSD cenderung menghadapi hambatan naik dan"
+        " BTCUSD perlu waspada pada area supply/resistance terdekat."
+    )
+  if arah < 0 and abs_pct >= 0.50:
+    return (
+        "DXY melemah cukup kuat; XAUUSD berpeluang mendapat dorongan naik dan"
+        " BTCUSD sering diuntungkan oleh melemahnya dolar AS."
+    )
+  return (
+      "DXY melemah moderat; XAUUSD berpeluang bertahan/memantul naik dan"
+      " BTCUSD mendapat ruang gerak positif selama struktur tetap terjaga."
+  )
+
+
+def dampak_usoil_ke_pairs(perubahan_float, persen_float):
+  abs_pct = abs(persen_float) if persen_float is not None else 0.0
+  arah = 0
+  if perubahan_float is not None:
+    if perubahan_float > 0:
+      arah = 1
+    elif perubahan_float < 0:
+      arah = -1
+  elif persen_float is not None:
+    if persen_float > 0:
+      arah = 1
+    elif persen_float < 0:
+      arah = -1
+
+  if arah == 0 or abs_pct < 0.40:
+    return (
+        "Pergerakan WTI (USOIL) tergolong tenang; efek ke XAUUSD dan BTCUSD"
+        " belum dominan, ikuti konfirmasi SNR/SND/BOS di chart utama."
+    )
+
+  if arah > 0 and abs_pct >= 1.50:
+    return (
+        "USOIL melonjak tajam; potensi kekhawatiran inflasi energi bisa"
+        " memicu volatilitas tinggi pada XAUUSD dan pergerakan berhati-hati di"
+        " BTCUSD."
+    )
+  if arah > 0:
+    return (
+        "USOIL naik moderat; perhatikan sentimen inflasi dan selera risiko"
+        " pasar sebelum mengambil posisi agresif di XAUUSD maupun BTCUSD."
+    )
+  if arah < 0 and abs_pct >= 1.50:
+    return (
+        "USOIL turun cukup dalam; tekanan inflasi dari sisi energi cenderung"
+        " mereda dan volatilitas makro dapat memicu ayunan pada XAUUSD serta"
+        " BTCUSD."
+    )
+  return (
+      "USOIL melemah moderat; dampak langsung ke XAUUSD dan BTCUSD bersifat"
+      " terbatas, tetap pantau reaksi harga di level kunci."
+  )
+
+
+def ambil_info_dxy_tickerlayer():
+  if not TICKERLAYER_API_KEY:
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     💵 *INFO MARKET — DXY*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        "ℹ️ `TICKERLAYER_API_KEY` belum diatur di environment/secrets.\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
+
+  try:
     res = requests.get(
-        "https://api.twelvedata.com/quote",
-        params={"symbol": sym, "apikey": TWELVE_DATA_API_KEY},
+        "https://api.tickerlayer.com/indices/snapshot/USDX",
+        headers={"x-api-key": TICKERLAYER_API_KEY},
         timeout=20,
     )
-    if res.status_code == 404:
-      pesan_error_terakhir = f"Simbol {sym} tidak ditemukan (404)."
-      continue
     res.raise_for_status()
     data = res.json()
 
-    if isinstance(data, dict) and data.get("status") == "error":
-      pesan_error_terakhir = data.get(
-          "message", f"Gagal ambil data simbol {sym}."
+    if isinstance(data, dict) and str(data.get("success", "")).lower() == "false":
+      err_msg = (
+          data.get("error", {}).get("info")
+          if isinstance(data.get("error"), dict)
+          else data.get("error") or "Gagal ambil data USDX dari TickerLayer."
       )
-      continue
+      return (
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+          "     💵 *INFO MARKET — DXY*\n"
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+          f"⚠️ {err_msg}\n\n"
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+      )
 
-    return sym, data, None
+    nama = _ekstrak_field_nested(data, ["name", "title", "symbol"]) or "US Dollar Index (USDX)"
+    harga_raw = _ekstrak_field_nested(
+        data, ["price", "last", "close", "value", "index_value"]
+    )
+    perubahan_raw = _ekstrak_field_nested(
+        data, ["change", "diff", "point_change"]
+    )
+    persen_raw = _ekstrak_field_nested(
+        data, ["change_percent", "percent_change", "pct_change"]
+    )
+    waktu_raw = _ekstrak_field_nested(
+        data, ["updated_at", "timestamp", "datetime", "last_updated"]
+    )
 
-  return None, None, pesan_error_terakhir or "Gagal mengambil data Twelve Data."
+    harga_f = _to_float_aman(harga_raw)
+    ubah_f = _to_float_aman(perubahan_raw)
+    persen_f = _to_float_aman(persen_raw)
+
+    if ubah_f is None and harga_f is not None:
+      prev_raw = _ekstrak_field_nested(
+          data, ["previous_close", "prev_close", "open"]
+      )
+      prev_f = _to_float_aman(prev_raw)
+      if prev_f is not None and prev_f != 0:
+        ubah_f = round(harga_f - prev_f, 4)
+        if persen_f is None:
+          persen_f = round((ubah_f / prev_f) * 100.0, 2)
+
+    if persen_f is None and ubah_f is not None and harga_f is not None:
+      dasar = harga_f - ubah_f
+      if dasar != 0:
+        persen_f = round((ubah_f / dasar) * 100.0, 2)
+
+    arah = "➖"
+    if ubah_f is not None:
+      if ubah_f > 0:
+        arah = "🟢"
+      elif ubah_f < 0:
+        arah = "🔴"
+    elif persen_f is not None:
+      if persen_f > 0:
+        arah = "🟢"
+      elif persen_f < 0:
+        arah = "🔴"
+
+    harga_tampil = f"{harga_f:.2f}" if harga_f is not None else (str(harga_raw) if harga_raw is not None else "-")
+    ubah_tampil = f"{ubah_f:+.4f}" if ubah_f is not None else (str(perubahan_raw) if perubahan_raw is not None else "-")
+    persen_tampil = f"{persen_f:+.2f}%" if persen_f is not None else (str(persen_raw) if persen_raw is not None else "-")
+    waktu_tampil = str(waktu_raw) if waktu_raw is not None else datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M WIB")
+    dampak = dampak_dxy_ke_pairs(ubah_f, persen_f)
+
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     💵 *INFO MARKET — DXY*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        f"{arah} *Simbol* : {nama} (`USDX`)\n"
+        f"💰 *Harga* : {harga_tampil}\n"
+        f"📊 *Perubahan* : {ubah_tampil} ({persen_tampil})\n"
+        f"🕒 *Update* : {waktu_tampil}\n\n"
+        "📌 *Dampak ke XAUUSD & BTCUSD* :\n"
+        f"• {dampak}\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
+  except Exception as e:
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     💵 *INFO MARKET — DXY*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        f"⚠️ Gagal mengambil data TickerLayer USDX: {e}\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
 
 
-def format_quote_twelve_data(judul, symbol, data):
-  harga = data.get("close") or data.get("price") or "-"
-  perubahan = data.get("change") or "-"
-  persen = data.get("percent_change") or "-"
-  waktu = data.get("datetime") or "-"
-  nama = data.get("name") or symbol
+def ambil_info_usoil_oilprice():
+  if not OILPRICE_API_KEY:
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     🛢️ *INFO MARKET — USOIL*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        "ℹ️ `OILPRICE_API_KEY` belum diatur di environment/secrets.\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
 
-  arah = "➖"
   try:
-    if float(perubahan) > 0:
-      arah = "🟢"
-    elif float(perubahan) < 0:
-      arah = "🔴"
-  except (TypeError, ValueError):
-    pass
+    res = requests.get(
+        "https://api.oilpriceapi.com/v1/prices/latest",
+        params={"by_code": "WTI_USD"},
+        headers={
+            "Authorization": f"Token {OILPRICE_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        timeout=20,
+    )
+    res.raise_for_status()
+    payload = res.json()
 
-  return (
-      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-      f"     {judul}\n"
-      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-      f"{arah} *Simbol* : {nama} (`{symbol}`)\n"
-      f"💰 *Harga* : {harga}\n"
-      f"📊 *Perubahan* : {perubahan} ({persen}%)\n"
-      f"🕒 *Update* : {waktu}\n\n"
-      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-  )
+    if isinstance(payload, dict) and str(payload.get("status", "")).lower() == "error":
+      msg = payload.get("message") or "Gagal ambil data WTI_USD dari OilPriceAPI."
+      return (
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+          "     🛢️ *INFO MARKET — USOIL*\n"
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+          f"⚠️ {msg}\n\n"
+          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+      )
+
+    data_obj = payload.get("data") if isinstance(payload, dict) else {}
+    if not isinstance(data_obj, dict):
+      data_obj = {}
+
+    nama = data_obj.get("name") or "WTI Crude Oil"
+    kode = data_obj.get("code") or "WTI_USD"
+    harga_raw = data_obj.get("price")
+    ubah_raw = data_obj.get("change_24h") or data_obj.get("change")
+    persen_raw = data_obj.get("change_24h_percent") or data_obj.get("percent_change")
+    waktu_raw = data_obj.get("created_at") or data_obj.get("updated_at") or data_obj.get("timestamp")
+
+    harga_f = _to_float_aman(harga_raw)
+    ubah_f = _to_float_aman(ubah_raw)
+    persen_f = _to_float_aman(persen_raw)
+
+    if persen_f is None and ubah_f is not None and harga_f is not None:
+      dasar = harga_f - ubah_f
+      if dasar != 0:
+        persen_f = round((ubah_f / dasar) * 100.0, 2)
+
+    arah = "➖"
+    if ubah_f is not None:
+      if ubah_f > 0:
+        arah = "🟢"
+      elif ubah_f < 0:
+        arah = "🔴"
+    elif persen_f is not None:
+      if persen_f > 0:
+        arah = "🟢"
+      elif persen_f < 0:
+        arah = "🔴"
+
+    harga_tampil = f"{harga_f:.2f}" if harga_f is not None else (str(harga_raw) if harga_raw is not None else "-")
+    ubah_tampil = f"{ubah_f:+.2f}" if ubah_f is not None else (str(ubah_raw) if ubah_raw is not None else "-")
+    persen_tampil = f"{persen_f:+.2f}%" if persen_f is not None else (str(persen_raw) if persen_raw is not None else "-")
+    waktu_tampil = str(waktu_raw) if waktu_raw is not None else datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M WIB")
+    dampak = dampak_usoil_ke_pairs(ubah_f, persen_f)
+
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     🛢️ *INFO MARKET — USOIL*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        f"{arah} *Simbol* : {nama} (`{kode}`)\n"
+        f"💰 *Harga* : {harga_tampil}\n"
+        f"📊 *Perubahan* : {ubah_tampil} ({persen_tampil})\n"
+        f"🕒 *Update* : {waktu_tampil}\n\n"
+        "📌 *Dampak ke XAUUSD & BTCUSD* :\n"
+        f"• {dampak}\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
+  except Exception as e:
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     🛢️ *INFO MARKET — USOIL*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        f"⚠️ Gagal mengambil data OilPriceAPI WTI_USD: {e}\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
 
 
 def terjemahkan_istilah_us(teks):
@@ -343,7 +590,6 @@ def ambil_berita_ekonomi_us_tanpa_ai():
       waktu_raw = str(ev.get("date") or ev.get("time") or "").strip()
       dt_wib = parse_ke_wib_datetime(waktu_raw)
 
-      # Hanya ambil jadwal yang akan terjadi (>= waktu sekarang WIB)
       if dt_wib is None or dt_wib < sekarang_wib:
         continue
 
@@ -413,33 +659,10 @@ def ambil_berita_ekonomi_us_tanpa_ai():
 
 
 def ambil_info_non_vision(topik):
-  if topik in ("DXY", "USOIL"):
-    judul = "💵 *INFO MARKET — DXY*" if topik == "DXY" else "🛢️ *INFO MARKET — USOIL*"
-    kandidat_simbol = (
-        [DXY_SYMBOL, "USDX", "DXY"]
-        if topik == "DXY"
-        else [USOIL_SYMBOL, "WTI/USD", "CL"]
-    )
-    try:
-      sym_dipakai, data, err = ambil_quote_twelve_data(kandidat_simbol)
-      if err or not data:
-        return (
-            "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-            f"     {judul}\n"
-            "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-            f"ℹ️ {err}\n\n"
-            "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-        )
-      return format_quote_twelve_data(judul, sym_dipakai, data)
-    except Exception as e:
-      return (
-          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-          f"     {judul}\n"
-          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-          f"⚠️ Gagal mengambil data Twelve Data: {e}\n\n"
-          "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
-      )
-
+  if topik == "DXY":
+    return ambil_info_dxy_tickerlayer()
+  if topik == "USOIL":
+    return ambil_info_usoil_oilprice()
   return ambil_berita_ekonomi_us_tanpa_ai()
 
 
