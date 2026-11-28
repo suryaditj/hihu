@@ -1,25 +1,27 @@
-name: Prime Call Vision Worker
+name: PRIME CALL Vision Bot
 
 on:
   schedule:
-    - cron: "*/5 * * * *"
-  workflow_dispatch: {}
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: prime-call-vision-worker
+  group: prime-call-vision-bot
   cancel-in-progress: false
 
 jobs:
-  run-bot:
+  run-vision-bot:
     runs-on: ubuntu-latest
     timeout-minutes: 360
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -29,36 +31,33 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install requests
+          fi
 
-      - name: Run vision worker
+      - name: Run PRIME CALL vision worker
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
-          GATEWAY_FALLBACK_URL: ${{ secrets.GATEWAY_FALLBACK_URL }}
           GATEWAY_API_KEY: ${{ secrets.GATEWAY_API_KEY }}
+          GATEWAY_FALLBACK_URL: ${{ secrets.GATEWAY_FALLBACK_URL }}
           GATEWAY_MODEL: ${{ secrets.GATEWAY_MODEL }}
           FALLBACK_VISION_MODEL: ${{ secrets.FALLBACK_VISION_MODEL }}
           OILPRICE_API_KEY: ${{ secrets.OILPRICE_API_KEY }}
           NEWS_US_FEED_URL: ${{ secrets.NEWS_US_FEED_URL }}
           TELEGRAM_ALERT_CHAT_IDS: ${{ secrets.TELEGRAM_ALERT_CHAT_IDS }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          MAX_RUNTIME_MINUTES: "350"
-          POLL_INTERVAL_SECONDS: "2"
-          TG_POLL_TIMEOUT_SECONDS: "6"
-          INFO_REQ_TIMEOUT_SECONDS: "7"
-          PRIMARY_VISION_TIMEOUT_SECONDS: "35"
-          FALLBACK_VISION_TIMEOUT_SECONDS: "30"
         run: python vision_worker.py
 
-      - name: Commit state files if updated
+      - name: Simpan permanen winrate_ledger.json dan state bot
         if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git pull --rebase --autostash origin main 2>/dev/null || true
-          git add last_update_id.txt active_chats.txt seen_users.txt 2>/dev/null || true
-          if ! git diff --staged --quiet; then
-            git commit -m "chore: update bot state [skip ci]"
-            git push
+          git add -f winrate_ledger.json last_update_id.txt active_chats.txt seen_users.txt 2>/dev/null || true
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: simpan data winrate dan state bot [skip ci]"
+            git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+            git push origin "${GITHUB_REF_NAME}"
           fi
