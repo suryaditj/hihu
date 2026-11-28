@@ -13,7 +13,6 @@ TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
 OFFSET_FILE = "last_update_id.txt"
 
-# Menyimpan pilihan pair aktif per user_id selama sesi berjalan
 user_market = {}
 
 
@@ -66,16 +65,24 @@ def save_offset(offset):
 def analisa_vision(img_bytes, pair):
   b64_img = base64.b64encode(img_bytes).decode("utf-8")
   prompt = (
-      f"Analisa chart {pair} pada gambar ini menggunakan SMC / SND / SNR / FVG"
-      " / BOS. Deteksi timeframe dari gambar dan tulis hasil singkat, jelas,"
-      " dan terstruktur:\n"
-      f"📊 HASIL ANALISA {pair}\n"
-      "• Timeframe: (sesuai gambar)\n"
-      "• Status: BUY / SELL / WAIT\n"
-      "• Area Entry: (angka spesifik)\n"
-      "• TP: (angka bulat tanpa desimal berlebih)\n"
-      "• SL: (angka spesifik)\n"
-      "• Reason Entry: (alasan singkat dan jelas)"
+      f"Analisa chart {pair} pada gambar ini menggunakan SMC / SND / SNR / FVG /"
+      " BOS. Deteksi timeframe dari gambar dan tulis hasil yang rapi, ringkas,"
+      " dan jelas PERSIS dengan format berikut (WAJIB tanpa angka desimal pada"
+      " level harga):\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      f"     📈 *{pair}* — *[TF TERDETEKSI] ANALYSIS*\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+      "🟢 *Status* : BUY / SELL / WAIT\n"
+      "🕒 *Timeframe* : [TF terdeteksi]\n"
+      "🎯 *Area Entry* : [range atau level angka bulat]\n"
+      "🛑 *SL* : [angka bulat]\n"
+      "🏆 *TP* : [angka bulat]\n\n"
+      "📌 *Reason Entry* :\n"
+      "[1-2 kalimat singkat alasan SMC/SND/SNR/FVG/BOS]\n\n"
+      "⚠️ *Catatan Entry* :\n"
+      "Tunggu pullback ke area entry atau konfirmasi rejection yang kuat"
+      " sebelum entry.\n\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
   headers = {
       "Content-Type": "application/json",
@@ -99,11 +106,16 @@ def analisa_vision(img_bytes, pair):
   return "Gagal membaca hasil analisa dari model."
 
 
-def kirim_pesan(chat_id, text, reply_markup=None):
+def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
   body = {"chat_id": chat_id, "text": text[:4000]}
+  if parse_mode:
+    body["parse_mode"] = parse_mode
   if reply_markup:
     body["reply_markup"] = reply_markup
   resp = requests.post(f"{TG_API}/sendMessage", json=body, timeout=30)
+  if resp.status_code == 400 and parse_mode:
+    body.pop("parse_mode", None)
+    resp = requests.post(f"{TG_API}/sendMessage", json=body, timeout=30)
   resp.raise_for_status()
 
 
@@ -123,8 +135,9 @@ def proses_sekali(offset):
       if msg.get("text") == "/start":
         kirim_pesan(
             chat_id,
-            "📊 ANALISA CHART AI VISION\nPilih pair di tombol bawah:",
+            "📊 *ANALISA CHART AI VISION*\nPilih pair di tombol bawah:",
             menu_utama_kb(),
+            parse_mode="Markdown",
         )
 
       elif "photo" in msg:
@@ -143,7 +156,7 @@ def proses_sekali(offset):
         img_bytes = requests.get(f"{TG_FILE_API}/{file_path}", timeout=30).content
 
         hasil = analisa_vision(img_bytes, pair)
-        kirim_pesan(chat_id, hasil, hasil_kb(pair))
+        kirim_pesan(chat_id, hasil, hasil_kb(pair), parse_mode="Markdown")
 
     elif "callback_query" in item:
       cb = item["callback_query"]
@@ -166,7 +179,10 @@ def proses_sekali(offset):
             json={
                 "chat_id": chat_id,
                 "message_id": msg_id,
-                "text": "📊 ANALISA CHART AI VISION\nPilih pair di tombol bawah:",
+                "text": (
+                    "📊 *ANALISA CHART AI VISION*\nPilih pair di tombol bawah:"
+                ),
+                "parse_mode": "Markdown",
                 "reply_markup": menu_utama_kb(),
             },
             timeout=20,
@@ -181,9 +197,10 @@ def proses_sekali(offset):
                 "chat_id": chat_id,
                 "message_id": msg_id,
                 "text": (
-                    f"✅ Pair {pair} dipilih.\n\n📸 Kirimkan gambar chart"
+                    f"✅ Pair *{pair}* dipilih.\n\n📸 *Kirimkan gambar chart*"
                     " sekarang."
                 ),
+                "parse_mode": "Markdown",
                 "reply_markup": tunggu_foto_kb(pair),
             },
             timeout=20,
