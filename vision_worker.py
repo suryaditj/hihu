@@ -23,8 +23,6 @@ ALERT_CHAT_IDS_RAW = (
 
 MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
 POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
-BATCH_WAIT_SECONDS = int(os.environ.get("BATCH_WAIT_SECONDS", "12"))
-MAX_PHOTOS_PER_BATCH = int(os.environ.get("MAX_PHOTOS_PER_BATCH", "3"))
 
 DEFAULT_NEWS_US_URL = (
     "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
@@ -114,6 +112,7 @@ FOOTER_TEKS = (
 )
 
 user_market = {}
+user_tf_target = {}
 user_photo_queue = {}
 terkirim_slot_notif = set()
 
@@ -138,39 +137,30 @@ def menu_utama_kb():
   }
 
 
-def tunggu_foto_kb(pair):
+def pilih_tf_kb(pair):
   return {
       "inline_keyboard": [
           [
-              {"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"},
-              {"text": f"📸 {pair}", "callback_data": f"market_{pair}"},
+              {"text": "1TF", "callback_data": f"tf_1_{pair}"},
+              {"text": "2TF", "callback_data": f"tf_2_{pair}"},
+              {"text": "3TF", "callback_data": f"tf_3_{pair}"},
           ],
-          [
-              {"text": "📊 XAU 24 Jam", "callback_data": "info_XAU_24H"},
-              {"text": "🕒 Sesi XAUUSD", "callback_data": "info_SESI_XAU"},
-          ],
-          [
-              {"text": "💵 DXY", "callback_data": "info_DXY"},
-              {"text": "🛢️ USOIL", "callback_data": "info_USOIL"},
-              {"text": "📰 Berita US", "callback_data": "info_NEWS_US"},
-          ],
+          [{"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"}],
       ]
   }
 
 
-def antrean_foto_kb(pair, jumlah):
+def antrean_tf_kb(pair, target_tf):
   return {
       "inline_keyboard": [
           [
               {
-                  "text": f"✅ Analisa Sekarang ({jumlah} Foto)",
-                  "callback_data": "analisa_sekarang",
-              }
+                  "text": "🗑️ Reset",
+                  "callback_data": f"reset_tf_{target_tf}_{pair}",
+              },
+              {"text": "🔄 Ubah TF", "callback_data": f"market_{pair}"},
           ],
-          [
-              {"text": "🗑️ Reset Foto", "callback_data": "reset_foto"},
-              {"text": "🔄 Ganti Pair", "callback_data": "menu_utama"},
-          ],
+          [{"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"}],
       ]
   }
 
@@ -263,8 +253,13 @@ def bersihkan_teks_akhir_vision(teks):
 
 def analisa_vision_multi(img_bytes_list, pair):
   jumlah_tf = len(img_bytes_list)
+  label_mode = (
+      f"MULTI-TF ({jumlah_tf} CHART) ANALYSIS"
+      if jumlah_tf > 1
+      else "1TF CHART ANALYSIS"
+  )
   prompt = (
-      f"Analisa chart {pair} pada {jumlah_tf} gambar multi-timeframe ini"
+      f"Analisa chart {pair} pada {jumlah_tf} gambar timeframe ini"
       " menggunakan SMC / SND / SNR / FVG / BOS. Identifikasi timeframe tiap"
       " gambar, selaraskan arah struktur dari TF besar ke TF kecil, baca"
       " level harga langsung dari chart secara alami sesuai presisi pair"
@@ -277,7 +272,7 @@ def analisa_vision_multi(img_bytes_list, pair):
       " persen, JANGAN meniru kalimat contoh statis pada Catatan Entry,"
       " dan JANGAN menulis daftar 'Chart TF #1: ...' di akhir pesan:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-      f"     📈 *{pair}* — *MULTI-TF ({jumlah_tf} CHART) ANALYSIS*\n"
+      f"     📈 *{pair}* — *{label_mode}*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
       "🛜 *SINYAL* : 🔴 SELL\n"
       "🕒 *Timeframe* : [daftar TF terdeteksi, misal H1 & M15 & M5]\n"
@@ -291,7 +286,7 @@ def analisa_vision_multi(img_bytes_list, pair):
       "[1-2 kalimat singkat konfluensi struktur/level lintas TF yang"
       " terlihat di chart]\n\n"
       "⚠️ *Catatan Entry* :\n"
-      "[1 kalimat analisa kondisi eksekusi spesifik dari multi-TF ini:"
+      "[1 kalimat analisa kondisi eksekusi spesifik dari analisa ini:"
       " konfirmasi TF kecil atau reaksi area supply/demand sesuai kondisi"
       " gambar]\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
@@ -334,7 +329,7 @@ def analisa_vision_multi(img_bytes_list, pair):
       if gabung:
         return bersihkan_teks_akhir_vision(gabung)
 
-  return tempel_footer("Gagal membaca hasil analisa multi-TF dari model GPT.")
+  return tempel_footer("Gagal membaca hasil analisa dari model GPT.")
 
 
 def _to_float_aman(val):
@@ -1086,26 +1081,9 @@ def jalankan_analisa_antrean(user_id):
   pair = antrean["pair"]
   photos = antrean["photos"]
 
-  kirim_pesan(
-      chat_id,
-      f"⏳ Sedang menganalisa {len(photos)} gambar chart {pair} (Multi-TF)...",
-  )
+  kirim_pesan(chat_id, f"({pair})Tunggu, sedang menganalisa......")
   hasil = analisa_vision_multi(photos, pair)
   kirim_pesan(chat_id, hasil, hasil_kb(pair), parse_mode="Markdown")
-
-
-def cek_antrean_otomatis():
-  now = time.monotonic()
-  siap_proses = [
-      uid
-      for uid, q in user_photo_queue.items()
-      if q["photos"] and (now - q["last_added"]) >= BATCH_WAIT_SECONDS
-  ]
-  for uid in siap_proses:
-    try:
-      jalankan_analisa_antrean(uid)
-    except Exception as e:
-      print("Error proses antrean otomatis:", e)
 
 
 def proses_sekali(offset):
@@ -1124,19 +1102,33 @@ def proses_sekali(offset):
 
       if msg.get("text") == "/start":
         user_photo_queue.pop(user_id, None)
+        user_tf_target.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            "📊 *ANALISA CHART AI VISION (MULTI-TF)*\nPilih menu di tombol"
-            " bawah:",
+            "📊 *ANALISA CHART AI VISION*\nPilih menu di tombol bawah:",
             menu_utama_kb(),
             parse_mode="Markdown",
         )
 
       elif "photo" in msg:
+        target_tf = user_tf_target.get(user_id)
+        if not target_tf:
+          pair_tebak = user_market.get(user_id)
+          if not pair_tebak:
+            caption_pair = (msg.get("caption") or "").strip().upper()
+            pair_tebak = "XAUUSD" if "XAU" in caption_pair else "BTCUSD"
+          kirim_pesan(
+              chat_id,
+              "Silahkan pilih TF.",
+              pilih_tf_kb(pair_tebak),
+          )
+          continue
+
         pair = user_market.get(user_id)
         if not pair:
           caption_pair = (msg.get("caption") or "").strip().upper()
           pair = "XAUUSD" if "XAU" in caption_pair else "BTCUSD"
+          user_market[user_id] = pair
 
         file_id = msg["photo"][-1]["file_id"]
         file_info = requests.get(
@@ -1150,25 +1142,25 @@ def proses_sekali(offset):
             {
                 "chat_id": chat_id,
                 "pair": pair,
+                "target_tf": target_tf,
                 "photos": [],
-                "last_added": time.monotonic(),
             },
         )
         antrean["chat_id"] = chat_id
         antrean["pair"] = pair
+        antrean["target_tf"] = target_tf
         antrean["photos"].append(img_bytes)
-        antrean["last_added"] = time.monotonic()
 
         jumlah = len(antrean["photos"])
-        if jumlah >= MAX_PHOTOS_PER_BATCH:
+        if jumlah >= target_tf:
           jalankan_analisa_antrean(user_id)
         else:
+          sisa = target_tf - jumlah
           kirim_pesan(
               chat_id,
-              f"📥 Foto ke-{jumlah} ({pair}) diterima.\nKirim foto TF lain"
-              f" (maks {MAX_PHOTOS_PER_BATCH} foto) atau klik *Analisa"
-              " Sekarang*.",
-              antrean_foto_kb(pair, jumlah),
+              f"📥 Foto {jumlah}/{target_tf} (*{pair}*) diterima. Kirimkan"
+              f" {sisa} foto lagi.",
+              antrean_tf_kb(pair, target_tf),
               parse_mode="Markdown",
           )
 
@@ -1188,11 +1180,11 @@ def proses_sekali(offset):
 
       if data_cb == "menu_utama":
         user_market.pop(user_id, None)
+        user_tf_target.pop(user_id, None)
         user_photo_queue.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            "📊 *ANALISA CHART AI VISION (MULTI-TF)*\nPilih menu di tombol"
-            " bawah:",
+            "📊 *ANALISA CHART AI VISION*\nPilih menu di tombol bawah:",
             menu_utama_kb(),
             parse_mode="Markdown",
         )
@@ -1200,48 +1192,60 @@ def proses_sekali(offset):
       elif data_cb.startswith("market_"):
         pair = data_cb.split("_")[1]
         user_market[user_id] = pair
-        user_photo_queue[user_id] = {
-            "chat_id": chat_id,
-            "pair": pair,
-            "photos": [],
-            "last_added": time.monotonic(),
-        }
+        user_tf_target.pop(user_id, None)
+        user_photo_queue.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            f"✅ Pair *{pair}* dipilih.\n\n📸 Kirim 1–3 gambar chart"
-            " multi-TF sekarang.",
-            tunggu_foto_kb(pair),
+            f"✅ Pair *{pair}* dipilih.\nSilahkan pilih TF:",
+            pilih_tf_kb(pair),
             parse_mode="Markdown",
         )
 
-      elif data_cb == "reset_foto":
-        pair = user_market.get(user_id, "BTCUSD")
+      elif data_cb.startswith("tf_"):
+        bagian = data_cb.split("_", 2)
+        target_tf = int(bagian[1])
+        pair = bagian[2] if len(bagian) > 2 else user_market.get(user_id, "BTCUSD")
+        user_market[user_id] = pair
+        user_tf_target[user_id] = target_tf
         user_photo_queue[user_id] = {
             "chat_id": chat_id,
             "pair": pair,
+            "target_tf": target_tf,
             "photos": [],
-            "last_added": time.monotonic(),
         }
         kirim_pesan(
             chat_id,
-            f"🗑️ Antrean foto *{pair}* direset.\n\n📸 Kirim ulang gambar"
-            " chart.",
-            tunggu_foto_kb(pair),
+            f"✅ Mode *{target_tf}TF* (*{pair}*) dipilih.\nKirimkan {target_tf}"
+            " foto Timeframe market",
+            antrean_tf_kb(pair, target_tf),
             parse_mode="Markdown",
         )
 
-      elif data_cb == "analisa_sekarang":
-        if user_id in user_photo_queue and user_photo_queue[user_id]["photos"]:
-          jalankan_analisa_antrean(user_id)
-        else:
-          kirim_pesan(chat_id, "Belum ada foto chart di antrean.")
+      elif data_cb.startswith("reset_tf_"):
+        bagian = data_cb.split("_", 3)
+        target_tf = int(bagian[2]) if len(bagian) > 2 else user_tf_target.get(user_id, 1)
+        pair = bagian[3] if len(bagian) > 3 else user_market.get(user_id, "BTCUSD")
+        user_market[user_id] = pair
+        user_tf_target[user_id] = target_tf
+        user_photo_queue[user_id] = {
+            "chat_id": chat_id,
+            "pair": pair,
+            "target_tf": target_tf,
+            "photos": [],
+        }
+        kirim_pesan(
+            chat_id,
+            f"🗑️ Antrean *{pair}* (*{target_tf}TF*) direset.\nKirimkan"
+            f" {target_tf} foto Timeframe market",
+            antrean_tf_kb(pair, target_tf),
+            parse_mode="Markdown",
+        )
 
       elif data_cb.startswith("info_"):
         topik = data_cb.replace("info_", "", 1)
         info_teks = ambil_info_non_vision(topik)
         kirim_pesan(chat_id, info_teks, menu_utama_kb(), parse_mode="Markdown")
 
-  cek_antrean_otomatis()
   cek_notifikasi_otomatis_wib()
   save_offset(offset)
   return offset
