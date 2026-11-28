@@ -1,5 +1,7 @@
 import base64
+from datetime import datetime, timedelta, timezone
 import os
+import re
 import time
 import xml.etree.ElementTree as ET
 import requests
@@ -8,10 +10,12 @@ BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GATEWAY_URL = os.environ["GATEWAY_URL"]
 GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"]
 
-TWELVE_DATA_API_KEY = os.environ.get("TWELVE_DATA_API_KEY", "").strip()
-DXY_SYMBOL = os.environ.get("TWELVE_DXY_SYMBOL", "DXY").strip()
-USOIL_SYMBOL = os.environ.get("TWELVE_USOIL_SYMBOL", "WTI/USD").strip()
-NEWS_US_FEED_URL = os.environ.get("NEWS_US_FEED_URL", "").strip()
+TWELVE_DATA_API_KEY = (os.environ.get("TWELVE_DATA_API_KEY") or "").strip()
+DXY_SYMBOL = (os.environ.get("TWELVE_DXY_SYMBOL") or "DXY").strip() or "DXY"
+USOIL_SYMBOL = (
+    os.environ.get("TWELVE_USOIL_SYMBOL") or "WTI/USD"
+).strip() or "WTI/USD"
+NEWS_US_FEED_URL = (os.environ.get("NEWS_US_FEED_URL") or "").strip()
 
 MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
 POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
@@ -21,6 +25,7 @@ MAX_PHOTOS_PER_BATCH = int(os.environ.get("MAX_PHOTOS_PER_BATCH", "3"))
 DEFAULT_NEWS_US_URL = (
     "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 )
+WIB_TZ = timezone(timedelta(hours=7))
 
 ISTILAH_EN_ID = {
     "Non-Farm Employment Change": "Perubahan Pekerjaan Non-Pertanian (NFP)",
@@ -188,22 +193,36 @@ def analisa_vision_multi(img_bytes_list, pair):
   return "Gagal membaca hasil analisa multi-TF dari model."
 
 
-def ambil_quote_twelve_data(symbol):
+def ambil_quote_twelve_data(symbols):
   if not TWELVE_DATA_API_KEY:
-    return None, "TWELVE_DATA_API_KEY belum diatur di environment/secrets."
+    return None, None, "TWELVE_DATA_API_KEY belum diatur di environment/secrets."
 
-  res = requests.get(
-      "https://api.twelvedata.com/quote",
-      params={"symbol": symbol, "apikey": TWELVE_DATA_API_KEY},
-      timeout=20,
-  )
-  res.raise_for_status()
-  data = res.json()
+  kandidat = [s.strip() for s in symbols if s and s.strip()]
+  if not kandidat:
+    return None, None, "Simbol kosong."
 
-  if isinstance(data, dict) and data.get("status") == "error":
-    return None, data.get("message", f"Gagal ambil data simbol {symbol}.")
+  pesan_error_terakhir = None
+  for sym in kandidat:
+    res = requests.get(
+        "https://api.twelvedata.com/quote",
+        params={"symbol": sym, "apikey": TWELVE_DATA_API_KEY},
+        timeout=20,
+    )
+    if res.status_code == 404:
+      pesan_error_terakhir = f"Simbol {sym} tidak ditemukan (404)."
+      continue
+    res.raise_for_status()
+    data = res.json()
 
-  return data, None
+    if isinstance(data, dict) and data.get("status") == "error":
+      pesan_error_terakhir = data.get(
+          "message", f"Gagal ambil data simbol {sym}."
+      )
+      continue
+
+    return sym, data, None
+
+  return None, None, pesan_error_terakhir or "Gagal mengambil data Twelve Data."
 
 
 def format_quote_twelve_data(judul, symbol, data):
@@ -241,9 +260,48 @@ def terjemahkan_istilah_us(teks):
   return hasil
 
 
+def parse_ke_wib_datetime(raw_waktu):
+  teks = (raw_waktu or "").strip()
+  if not teks or teks == "-":
+    return None
+
+  iso_candidate = teks.replace("Z", "+00:00")
+  try:
+    dt = datetime.fromisoformat(iso_candidate)
+    if dt.tzinfo is None:
+      dt = dt.replace(tzinfo=timezone(timedelta(hours=-5)))
+    return dt.astimezone(WIB_TZ)
+  except ValueError:
+    pass
+
+  for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%m-%d-%Y %I:%M%p"):
+    try:
+      dt = datetime.strptime(teks, fmt).replace(
+          tzinfo=timezone(timedelta(hours=-5))
+      )
+      return dt.astimezone(WIB_TZ)
+    except ValueError:
+      continue
+
+  return None
+
+
+def format_dampak_badge(dampak_raw):
+  low = (dampak_raw or "").strip().lower()
+  if low in ("high", "tinggi"):
+    return "Tinggi 🔴"
+  if low in ("medium", "sedang"):
+    return "Sedang 🟡"
+  if low in ("low", "rendah"):
+    return "Rendah ⚪"
+  label = terjemahkan_istilah_us(dampak_raw) if dampak_raw else "-"
+  return f"{label} ⚪"
+
+
 def ambil_berita_ekonomi_us_tanpa_ai():
   url = NEWS_US_FEED_URL or DEFAULT_NEWS_US_URL
   headers = {"User-Agent": "Mozilla/5.0"}
+  sekarang_wib = datetime.now(WIB_TZ)
 
   try:
     res = requests.get(url, headers=headers, timeout=20)
@@ -252,7 +310,7 @@ def ambil_berita_ekonomi_us_tanpa_ai():
   except Exception as e:
     return (
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-        "     📰 *BERITA EKONOMI US*\n"
+        "     📰 *BERITA & KALENDER EKONOMI US*\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
         f"⚠️ Gagal mengambil feed berita US: {e}\n\n"
         "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
@@ -265,51 +323,62 @@ def ambil_berita_ekonomi_us_tanpa_ai():
         if isinstance(data, list)
         else data.get("events") or data.get("data") or []
     )
-    baris_usd = []
+
+    event_mendatang = []
     for ev in items:
       if not isinstance(ev, dict):
         continue
       negara = str(ev.get("country") or ev.get("currency") or "").upper()
       if negara and negara not in ("USD", "US", "UNITED STATES"):
         continue
+
       dampak = str(ev.get("impact") or "").strip()
-      if dampak.lower() not in ("high", "medium", ""):
+      if dampak.lower() not in ("high", "medium", "low", ""):
         continue
 
       judul_raw = str(ev.get("title") or ev.get("event") or "").strip()
       if not judul_raw:
         continue
+
+      waktu_raw = str(ev.get("date") or ev.get("time") or "").strip()
+      dt_wib = parse_ke_wib_datetime(waktu_raw)
+
+      # Hanya ambil jadwal yang akan terjadi (>= waktu sekarang WIB)
+      if dt_wib is None or dt_wib < sekarang_wib:
+        continue
+
       judul_id = terjemahkan_istilah_us(judul_raw)
-      dampak_id = terjemahkan_istilah_us(dampak) if dampak else "-"
-      waktu = str(ev.get("date") or ev.get("time") or "-").strip()
-      aktual = str(ev.get("actual") or "").strip()
-      forecast = str(ev.get("forecast") or "").strip()
-      previous = str(ev.get("previous") or "").strip()
+      dampak_badge = format_dampak_badge(dampak)
+      prediksi = str(ev.get("forecast") or "").strip() or "-"
+      lalu = str(ev.get("previous") or "").strip() or "-"
 
-      detail_angka = []
-      if aktual:
-        detail_angka.append(f"Aktual: {aktual}")
-      if forecast:
-        detail_angka.append(f"Prediksi: {forecast}")
-      if previous:
-        detail_angka.append(f"Lalu: {previous}")
-
-      info_angka = f" ({', '.join(detail_angka)})" if detail_angka else ""
-      baris_usd.append(
-          f"• *{judul_id}* [Dampak: {dampak_id}]\n"
-          f"  🕒 {waktu}{info_angka}"
+      blok = (
+          f"  🕒 {dt_wib.strftime('%Y-%m-%d %H:%M')} WIB\n"
+          f"• {judul_id} | Dampak: {dampak_badge}\n"
+          f"Prediksi: {prediksi}, Lalu: {lalu}"
       )
+      event_mendatang.append((dt_wib, blok))
 
-    if baris_usd:
-      ringkasan = "\n".join(baris_usd[:10])
+    event_mendatang.sort(key=lambda x: x[0])
+
+    if event_mendatang:
+      ringkasan = "\n\n".join(b for _, b in event_mendatang[:8])
       return (
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
           "     📰 *BERITA & KALENDER EKONOMI US*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
           f"{ringkasan}\n\n"
-          "💡 *Catatan:* Data USD berdampak tinggi/sedang (tanpa token AI).\n\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
       )
+
+    return (
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+        "     📰 *BERITA & KALENDER EKONOMI US*\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+        "ℹ️ Belum ada jadwal rilis ekonomi US mendatang yang tersedia di"
+        f" feed (acuan: {sekarang_wib.strftime('%Y-%m-%d %H:%M')} WIB).\n\n"
+        "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+    )
   except ValueError:
     pass
 
@@ -323,20 +392,20 @@ def ambil_berita_ekonomi_us_tanpa_ai():
     if baris_rss:
       return (
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-          "     📰 *BERITA EKONOMI US*\n"
+          "     📰 *BERITA & KALENDER EKONOMI US*\n"
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-          + "\n".join(baris_rss)
+          + "\n\n".join(baris_rss)
           + "\n\n⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
       )
   except ET.ParseError:
     pass
 
-  cuplikan = konten.replace("\r", " ")
-  if len(cuplikan) > 1200:
-    cuplikan = cuplikan[:1200] + "..."
+  cuplikan = re.sub(r"\s+", " ", konten).strip()
+  if len(cuplikan) > 1000:
+    cuplikan = cuplikan[:1000] + "..."
   return (
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-      "     📰 *BERITA EKONOMI US*\n"
+      "     📰 *BERITA & KALENDER EKONOMI US*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
       f"{cuplikan}\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
@@ -346,10 +415,14 @@ def ambil_berita_ekonomi_us_tanpa_ai():
 def ambil_info_non_vision(topik):
   if topik in ("DXY", "USOIL"):
     judul = "💵 *INFO MARKET — DXY*" if topik == "DXY" else "🛢️ *INFO MARKET — USOIL*"
-    symbol = DXY_SYMBOL if topik == "DXY" else USOIL_SYMBOL
+    kandidat_simbol = (
+        [DXY_SYMBOL, "USDX", "DXY"]
+        if topik == "DXY"
+        else [USOIL_SYMBOL, "WTI/USD", "CL"]
+    )
     try:
-      data, err = ambil_quote_twelve_data(symbol)
-      if err:
+      sym_dipakai, data, err = ambil_quote_twelve_data(kandidat_simbol)
+      if err or not data:
         return (
             "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
             f"     {judul}\n"
@@ -357,7 +430,7 @@ def ambil_info_non_vision(topik):
             f"ℹ️ {err}\n\n"
             "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
         )
-      return format_quote_twelve_data(judul, symbol, data)
+      return format_quote_twelve_data(judul, sym_dipakai, data)
     except Exception as e:
       return (
           "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
