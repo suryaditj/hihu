@@ -15,6 +15,11 @@ GATEWAY_MODEL = (
 
 OILPRICE_API_KEY = (os.environ.get("OILPRICE_API_KEY") or "").strip()
 NEWS_US_FEED_URL = (os.environ.get("NEWS_US_FEED_URL") or "").strip()
+ALERT_CHAT_IDS_RAW = (
+    os.environ.get("TELEGRAM_ALERT_CHAT_IDS")
+    or os.environ.get("TELEGRAM_CHAT_ID")
+    or ""
+).strip()
 
 MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
 POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
@@ -25,6 +30,57 @@ DEFAULT_NEWS_US_URL = (
     "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 )
 WIB_TZ = timezone(timedelta(hours=7))
+
+JADWAL_NOTIF_WIB = {
+    "07:58": (
+        "08:00 WIB",
+        "Pembukaan / Transisi Sesi Asia (XAUUSD & BTCUSD)",
+        (
+            "Pergerakan pada jam ini berpotensi membentuk ayunan pembukaan dan"
+            " *fakeout* awal yang cukup agresif; hati-hati entry terlalu dini"
+            " sebelum struktur arah dan konfirmasi level benar-benar"
+            " terbentuk."
+        ),
+    ),
+    "09:28": (
+        "09:30 WIB",
+        "Dinamika Lanjutan Sesi Asia (XAUUSD & BTCUSD)",
+        (
+            "Rawan terjadi *sweep* likuiditas dan hentakan mendadak di sekitar"
+            " *high/low* awal sesi; jaga *stop loss* tetap masuk akal dan"
+            " hindari mengejar candle impuls tanpa konfirmasi."
+        ),
+    ),
+    "12:28": (
+        "12:30 WIB",
+        "Menjelang Pergantian Sesi Asia ke Eropa",
+        (
+            "Memasuki masa transisi menuju sesi Eropa; reaksi market bisa"
+            " berubah agresif secara tiba-tiba dan mematahkan konsolidasi"
+            " siang—waspada *breakout palsu* dan perhatikan area SNR/SND"
+            " kunci."
+        ),
+    ),
+    "19:58": (
+        "20:00 WIB",
+        "Overlap London–New York / Sesi AS",
+        (
+            "Likuiditas besar mulai masuk dan reaksi market berpotensi **sangat"
+            " agresif** serta penuh volatilitas tinggi; wajib hati-hati,"
+            " kurangi ukuran posisi bila perlu, dan tunggu konfirmasi jelas"
+            " sebelum entry."
+        ),
+    ),
+    "21:28": (
+        "21:30 WIB",
+        "Puncak Aktivitas Sesi New York",
+        (
+            "Jam rawan lonjakan impuls tajam, *spread* melebar, dan pembalikan"
+            " arah mendadak pada XAUUSD maupun BTCUSD; ekstra hati-hati dan"
+            " disiplin manajemen risiko ketat."
+        ),
+    ),
+}
 
 ISTILAH_EN_ID = {
     "Non-Farm Employment Change": "Perubahan Pekerjaan Non-Pertanian (NFP)",
@@ -50,6 +106,7 @@ ISTILAH_EN_ID = {
 TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
 OFFSET_FILE = "last_update_id.txt"
+ACTIVE_CHATS_FILE = "active_chats.txt"
 
 FOOTER_TEKS = (
     "*Bot Analysis By : Mas Asrin*\n"
@@ -58,6 +115,7 @@ FOOTER_TEKS = (
 
 user_market = {}
 user_photo_queue = {}
+terkirim_slot_notif = set()
 
 
 def menu_utama_kb():
@@ -66,6 +124,10 @@ def menu_utama_kb():
           [
               {"text": "🥇 XAUUSD", "callback_data": "market_XAUUSD"},
               {"text": "₿ BTCUSD", "callback_data": "market_BTCUSD"},
+          ],
+          [
+              {"text": "📊 XAU 24 Jam", "callback_data": "info_XAU_24H"},
+              {"text": "🕒 Sesi XAUUSD", "callback_data": "info_SESI_XAU"},
           ],
           [
               {"text": "💵 DXY", "callback_data": "info_DXY"},
@@ -82,6 +144,10 @@ def tunggu_foto_kb(pair):
           [
               {"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"},
               {"text": f"📸 {pair}", "callback_data": f"market_{pair}"},
+          ],
+          [
+              {"text": "📊 XAU 24 Jam", "callback_data": "info_XAU_24H"},
+              {"text": "🕒 Sesi XAUUSD", "callback_data": "info_SESI_XAU"},
           ],
           [
               {"text": "💵 DXY", "callback_data": "info_DXY"},
@@ -120,6 +186,10 @@ def hasil_kb(pair):
               {"text": "🔄 Ganti Pair", "callback_data": "menu_utama"},
           ],
           [
+              {"text": "📊 XAU 24 Jam", "callback_data": "info_XAU_24H"},
+              {"text": "🕒 Sesi XAUUSD", "callback_data": "info_SESI_XAU"},
+          ],
+          [
               {"text": "💵 DXY", "callback_data": "info_DXY"},
               {"text": "🛢️ USOIL", "callback_data": "info_USOIL"},
               {"text": "📰 Berita US", "callback_data": "info_NEWS_US"},
@@ -140,6 +210,34 @@ def load_offset():
 def save_offset(offset):
   with open(OFFSET_FILE, "w", encoding="utf-8") as f:
     f.write(str(offset))
+
+
+def load_active_chats():
+  chats = set()
+  if ALERT_CHAT_IDS_RAW:
+    for bagian in ALERT_CHAT_IDS_RAW.split(","):
+      bersih = bagian.strip()
+      if bersih:
+        chats.add(bersih)
+  if os.path.exists(ACTIVE_CHATS_FILE):
+    with open(ACTIVE_CHATS_FILE, "r", encoding="utf-8") as f:
+      for baris in f:
+        bersih = baris.strip()
+        if bersih:
+          chats.add(bersih)
+  return chats
+
+
+def save_active_chat(chat_id):
+  cid = str(chat_id).strip()
+  if not cid:
+    return
+  chats = load_active_chats()
+  if cid not in chats:
+    chats.add(cid)
+    with open(ACTIVE_CHATS_FILE, "w", encoding="utf-8") as f:
+      for item in sorted(chats):
+        f.write(f"{item}\n")
 
 
 def tempel_footer(teks):
@@ -289,6 +387,164 @@ def _ambil_referensi_wti_yahoo():
     except Exception:
       continue
   return None, None
+
+
+def ambil_ringkasan_xauusd_24jam():
+  headers = {
+      "User-Agent": (
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+          " (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+      ),
+      "Accept": "application/json",
+  }
+  simbol_list = ["XAUUSD=X", "GC=F"]
+  endpoints_tmpl = [
+      "https://query1.finance.yahoo.com/v8/finance/chart/{sym}?interval=1h&range=2d",
+      "https://query2.finance.yahoo.com/v8/finance/chart/{sym}?interval=1h&range=2d",
+  ]
+
+  last_err = None
+  for sym in simbol_list:
+    for tmpl in endpoints_tmpl:
+      url = tmpl.format(sym=sym)
+      try:
+        res = requests.get(url, headers=headers, timeout=20)
+        res.raise_for_status()
+        payload = res.json()
+        result_list = payload.get("chart", {}).get("result") or []
+        if not result_list:
+          last_err = f"Data {sym} kosong."
+          continue
+
+        meta = result_list[0].get("meta") or {}
+        quotes = (
+            result_list[0].get("indicators", {}).get("quote", [{}])[0] or {}
+        )
+        closes = [
+            float(c) for c in (quotes.get("close") or []) if c is not None
+        ]
+
+        harga_kini = _to_float_aman(meta.get("regularMarketPrice"))
+        if harga_kini is None and closes:
+          harga_kini = closes[-1]
+
+        harga_24j_lalu = None
+        if len(closes) >= 25:
+          harga_24j_lalu = closes[-25]
+        elif len(closes) >= 2:
+          harga_24j_lalu = closes[0]
+        else:
+          harga_24j_lalu = _to_float_aman(
+              meta.get("chartPreviousClose") or meta.get("previousClose")
+          )
+
+        if harga_kini is None:
+          last_err = f"Harga {sym} tidak ditemukan."
+          continue
+
+        arah_teks = "Datar"
+        badge = "➖"
+        ubah_teks = "-"
+        catatan = (
+            "Pergerakan 24 jam XAUUSD relatif datar; pantau batas range dan"
+            " konfirmasi struktur sebelum entry."
+        )
+
+        if harga_24j_lalu is not None and harga_24j_lalu != 0:
+          selisih = harga_kini - harga_24j_lalu
+          persen = (selisih / harga_24j_lalu) * 100.0
+          ubah_teks = f"{selisih:+.2f} ({persen:+.2f}%)"
+          if selisih > 0:
+            arah_teks = "Naik"
+            badge = "🟢"
+            catatan = (
+                "XAUUSD mencatatkan kenaikan dalam 24 jam terakhir; perhatikan"
+                " reaksi harga pada area resistance/supply terdekat dan"
+                " likuiditas pasar saat ini."
+            )
+          elif selisih < 0:
+            arah_teks = "Turun"
+            badge = "🔴"
+            catatan = (
+                "XAUUSD mencatatkan penurunan dalam 24 jam terakhir; perhatikan"
+                " reaksi harga pada area support/demand terdekat dan potensi"
+                " pantulan/kelanjutan tren."
+            )
+
+        ts = meta.get("regularMarketTime")
+        if isinstance(ts, (int, float)):
+          waktu_tampil = datetime.fromtimestamp(ts, tz=WIB_TZ).strftime(
+              "%Y-%m-%d %H:%M WIB"
+          )
+        else:
+          waktu_tampil = datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M WIB")
+
+        return tempel_footer(
+            "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+            "     📊 *RINGKASAN 24 JAM — XAUUSD*\n"
+            "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+            f"{badge} *Arah 24 Jam* : {arah_teks}\n"
+            f"💰 *Harga Terkini* : {harga_kini:.2f}\n"
+            f"📈 *Perubahan 24 Jam* : {ubah_teks}\n"
+            f"🕒 *Update* : {waktu_tampil}\n\n"
+            "📌 *Catatan Kondisi* :\n"
+            f"• {catatan}\n\n"
+            "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+        )
+      except Exception as e:
+        last_err = e
+
+  return tempel_footer(
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      "     📊 *RINGKASAN 24 JAM — XAUUSD*\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+      f"⚠️ Gagal mengambil ringkasan 24 jam XAUUSD: {last_err}\n\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  )
+
+
+def ambil_sesi_zona_waktu_xauusd():
+  sekarang_wib = datetime.now(WIB_TZ)
+  jam_menit = sekarang_wib.strftime("%H:%M")
+  hari_inggris = sekarang_wib.strftime("%A")
+
+  if hari_inggris == "Saturday":
+    status_sesi = (
+        f"Sesi Asia Aktif ({jam_menit} WIB — Sabtu / Penutupan Akhir Pekan)"
+    )
+  elif hari_inggris == "Sunday":
+    if jam_menit < "06:00":
+      status_sesi = "Penutupan Akhir Pekan (Minggu Pagi)"
+    else:
+      status_sesi = "Sesi Asia / Awal Pembukaan Mingguan (Minggu)"
+  else:
+    if "19:00" <= jam_menit <= "23:00":
+      status_sesi = "Overlap London–New York Aktif (Likuiditas Puncak)"
+    elif "06:00" <= jam_menit < "14:00":
+      status_sesi = "Sesi Asia Aktif"
+    elif "14:00" <= jam_menit < "19:00":
+      status_sesi = "Sesi London Aktif"
+    elif "23:00" < jam_menit <= "23:59" or "00:00" <= jam_menit < "04:00":
+      status_sesi = "Sesi New York Aktif"
+    else:
+      status_sesi = "Transisi Sesi Asia–London Aktif"
+
+  return tempel_footer(
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      "     🕒 *SESI ZONA WAKTU — XAUUSD*\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+      f"🕒 *Waktu Saat Ini* : {sekarang_wib.strftime('%Y-%m-%d %H:%M WIB')}\n"
+      f"📍 *Status Sesi* : {status_sesi}\n\n"
+      "📌 *Jadwal Sesi (WIB)* :\n"
+      "• *Sesi Asia* : 06.00 – 15.00 WIB (range awal / rawan fakeout tipis)\n"
+      "• *Sesi London* : 14.00 – 23.00 WIB (volatilitas mulai naik / breakout"
+      " awal)\n"
+      "• *Overlap London–NY* : 19.00 – 23.00 WIB (likuiditas puncak &"
+      " pergerakan paling agresif)\n"
+      "• *Sesi New York* : 19.00 – 04.00 WIB (momentum lanjutan / reaksi data"
+      " & DXY AS)\n\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  )
 
 
 def dampak_dxy_ke_pairs(perubahan_float, persen_float):
@@ -759,6 +1015,10 @@ def ambil_berita_ekonomi_us_tanpa_ai():
 
 
 def ambil_info_non_vision(topik):
+  if topik == "XAU_24H":
+    return ambil_ringkasan_xauusd_24jam()
+  if topik == "SESI_XAU":
+    return ambil_sesi_zona_waktu_xauusd()
   if topik == "DXY":
     return ambil_info_dxy()
   if topik == "USOIL":
@@ -777,6 +1037,44 @@ def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
     body.pop("parse_mode", None)
     resp = requests.post(f"{TG_API}/sendMessage", json=body, timeout=30)
   resp.raise_for_status()
+
+
+def cek_notifikasi_otomatis_wib():
+  sekarang_wib = datetime.now(WIB_TZ)
+  slot_jam = sekarang_wib.strftime("%H:%M")
+  if slot_jam not in JADWAL_NOTIF_WIB:
+    return
+
+  kunci_slot = f"{sekarang_wib.strftime('%Y-%m-%d')} {slot_jam}"
+  if kunci_slot in terkirim_slot_notif:
+    return
+
+  tujuan_chats = sorted(load_active_chats())
+  if not tujuan_chats:
+    return
+
+  jadwal_acuan, fase_market, warning_teks = JADWAL_NOTIF_WIB[slot_jam]
+  pesan_notif = tempel_footer(
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      f"     🚨 *WARNING MARKET — {jadwal_acuan}*\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
+      f"🕒 *Jadwal Acuan* : {jadwal_acuan} (Notif 2 menit sebelumnya)\n"
+      f"📍 *Fase Market* : {fase_market}\n\n"
+      "⚠️ *Peringatan Reaksi Market* :\n"
+      f"• {warning_teks}\n\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  )
+
+  terkirim_ada = False
+  for cid in tujuan_chats:
+    try:
+      kirim_pesan(cid, pesan_notif, parse_mode="Markdown")
+      terkirim_ada = True
+    except Exception as e:
+      print(f"Error kirim notif otomatis ke {cid}:", e)
+
+  if terkirim_ada:
+    terkirim_slot_notif.add(kunci_slot)
 
 
 def jalankan_analisa_antrean(user_id):
@@ -822,6 +1120,7 @@ def proses_sekali(offset):
       msg = item["message"]
       chat_id = msg["chat"]["id"]
       user_id = msg["from"]["id"]
+      save_active_chat(chat_id)
 
       if msg.get("text") == "/start":
         user_photo_queue.pop(user_id, None)
@@ -879,6 +1178,7 @@ def proses_sekali(offset):
       chat_id = cb["message"]["chat"]["id"]
       user_id = cb["from"]["id"]
       data_cb = cb["data"]
+      save_active_chat(chat_id)
 
       requests.post(
           f"{TG_API}/answerCallbackQuery",
@@ -942,6 +1242,7 @@ def proses_sekali(offset):
         kirim_pesan(chat_id, info_teks, menu_utama_kb(), parse_mode="Markdown")
 
   cek_antrean_otomatis()
+  cek_notifikasi_otomatis_wib()
   save_offset(offset)
   return offset
 
