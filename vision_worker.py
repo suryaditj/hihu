@@ -6,7 +6,6 @@ import requests
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 GATEWAY_URL = os.environ["GATEWAY_URL"]
 GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"]
-PAIR_INPUT = os.environ.get("MARKET_PAIR", "BTCUSD").upper()
 MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
 POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "10"))
 
@@ -14,7 +13,7 @@ TG_API = f"https://api.telegram.org/bot{BOT_TOKEN}"
 TG_FILE_API = f"https://api.telegram.org/file/bot{BOT_TOKEN}"
 OFFSET_FILE = "last_update_id.txt"
 
-# Menyimpan pilihan market per user_id selama sesi berjalan
+# Menyimpan pilihan pair aktif per user_id selama sesi berjalan
 user_market = {}
 
 
@@ -30,7 +29,7 @@ def menu_utama_kb():
 def tunggu_foto_kb(pair):
   return {
       "inline_keyboard": [[
-          {"text": "⬅️ Ganti Market", "callback_data": "menu_utama"},
+          {"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"},
           {"text": f"📸 {pair}", "callback_data": f"market_{pair}"},
       ]]
   }
@@ -44,7 +43,7 @@ def hasil_kb(pair):
                   "text": f"📸 Kirim Chart {pair} Lagi",
                   "callback_data": f"market_{pair}",
               },
-              {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
+              {"text": "🔄 Ganti Pair", "callback_data": "menu_utama"},
           ]
       ]
   }
@@ -124,7 +123,7 @@ def proses_sekali(offset):
       if msg.get("text") == "/start":
         kirim_pesan(
             chat_id,
-            "📊 ANALISA CHART AI VISION\nPilih market terlebih dahulu:",
+            "📊 ANALISA CHART AI VISION\nPilih pair di tombol bawah:",
             menu_utama_kb(),
         )
 
@@ -132,12 +131,7 @@ def proses_sekali(offset):
         pair = user_market.get(user_id)
         if not pair:
           caption_pair = (msg.get("caption") or "").strip().upper()
-          if "XAU" in caption_pair:
-            pair = "XAUUSD"
-          elif "BTC" in caption_pair:
-            pair = "BTCUSD"
-          else:
-            pair = PAIR_INPUT
+          pair = "XAUUSD" if "XAU" in caption_pair else "BTCUSD"
 
         kirim_pesan(chat_id, f"⏳ Sedang menganalisa chart {pair}...")
 
@@ -172,9 +166,7 @@ def proses_sekali(offset):
             json={
                 "chat_id": chat_id,
                 "message_id": msg_id,
-                "text": (
-                    "📊 ANALISA CHART AI VISION\nPilih market terlebih dahulu:"
-                ),
+                "text": "📊 ANALISA CHART AI VISION\nPilih pair di tombol bawah:",
                 "reply_markup": menu_utama_kb(),
             },
             timeout=20,
@@ -189,7 +181,7 @@ def proses_sekali(offset):
                 "chat_id": chat_id,
                 "message_id": msg_id,
                 "text": (
-                    f"✅ Market {pair} dipilih.\n\n📸 Kirimkan gambar chart"
+                    f"✅ Pair {pair} dipilih.\n\n📸 Kirimkan gambar chart"
                     " sekarang."
                 ),
                 "reply_markup": tunggu_foto_kb(pair),
