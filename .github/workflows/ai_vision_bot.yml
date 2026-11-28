@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: prime-call-vision-worker
+  cancel-in-progress: false
+
 jobs:
   run-bot:
     runs-on: ubuntu-latest
@@ -40,7 +44,11 @@ jobs:
           TELEGRAM_ALERT_CHAT_IDS: ${{ secrets.TELEGRAM_ALERT_CHAT_IDS }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MAX_RUNTIME_MINUTES: "350"
-          POLL_INTERVAL_SECONDS: "10"
+          POLL_INTERVAL_SECONDS: "2"
+          TG_POLL_TIMEOUT_SECONDS: "6"
+          INFO_REQ_TIMEOUT_SECONDS: "7"
+          PRIMARY_VISION_TIMEOUT_SECONDS: "35"
+          FALLBACK_VISION_TIMEOUT_SECONDS: "30"
         run: python vision_worker.py
 
       - name: Commit state files if updated
