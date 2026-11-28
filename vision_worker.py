@@ -132,8 +132,7 @@ TEKS_MENU_STANDAR = (
 )
 
 FOOTER_TEKS = (
-    "*Bot Analysis By : Mas Asrin*\n"
-    "_Supported By : Nur Susanti™_"
+    "_prime call_ v1™
 )
 
 user_market = {}
@@ -1230,6 +1229,9 @@ def hapus_pesan(chat_id, message_id):
 
 def cek_notifikasi_otomatis_wib():
   sekarang_wib = datetime.now(WIB_TZ)
+  if sekarang_wib.weekday() >= 5:
+    return
+
   slot_jam = sekarang_wib.strftime("%H:%M")
   if slot_jam not in JADWAL_NOTIF_WIB:
     return
@@ -1247,7 +1249,7 @@ def cek_notifikasi_otomatis_wib():
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     🚨 *WARNING MARKET — {jadwal_acuan}*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-      f"🕒 *Jadwal Acuan* : {jadwal_acuan} (Notif 2 menit sebelumnya)\n"
+      f"🕒 *Jadwal Acuan* : {jadwal_acuan}\n"
       f"📍 *Fase Market* : {fase_market}\n\n"
       "⚠️ *Peringatan Reaksi Market* :\n"
       f"• {warning_teks}\n\n"
