@@ -146,7 +146,7 @@ def analisa_vision_multi(img_bytes_list, pair):
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     📈 *{pair}* — *MULTI-TF ({jumlah_tf} CHART) ANALYSIS*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-      "🟢 *Status* : BUY / SELL / WAIT\n"
+      "▶️ *SINYAL* :🟢 BUY / 🔴 SELL / 🟡 WAIT\n"
       "🕒 *Timeframe* : [daftar TF terdeteksi, misal H1 & M15 & M5]\n"
       "🎯 *Area Entry* : [range atau level angka bulat]\n"
       "🛑 *SL* : [range angka bulat, misal 59550 - 59500]\n"
@@ -199,6 +199,46 @@ def _to_float_aman(val):
     return float(cleaned)
   except (TypeError, ValueError):
     return None
+
+
+def _ambil_referensi_wti_yahoo():
+  headers = {
+      "User-Agent": (
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+          " (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+      ),
+      "Accept": "application/json",
+  }
+  endpoints = [
+      "https://query1.finance.yahoo.com/v8/finance/chart/CL=F?interval=1d&range=5d",
+      "https://query2.finance.yahoo.com/v8/finance/chart/CL=F?interval=1d&range=5d",
+  ]
+  for url in endpoints:
+    try:
+      res = requests.get(url, headers=headers, timeout=15)
+      res.raise_for_status()
+      payload = res.json()
+      result_list = payload.get("chart", {}).get("result") or []
+      if not result_list:
+        continue
+      meta = result_list[0].get("meta") or {}
+      prev_f = _to_float_aman(
+          meta.get("chartPreviousClose") or meta.get("previousClose")
+      )
+      quotes = (
+          result_list[0].get("indicators", {}).get("quote", [{}])[0].get("close")
+          or []
+      )
+      valid_closes = [float(c) for c in quotes if c is not None]
+      if prev_f is None and len(valid_closes) >= 2:
+        prev_f = valid_closes[-2]
+      last_yahoo = _to_float_aman(meta.get("regularMarketPrice")) or (
+          valid_closes[-1] if valid_closes else None
+      )
+      return prev_f, last_yahoo
+    except Exception:
+      continue
+  return None, None
 
 
 def dampak_dxy_ke_pairs(perubahan_float, persen_float):
@@ -315,7 +355,6 @@ def ambil_info_dxy():
           meta.get("chartPreviousClose") or meta.get("previousClose")
       )
 
-      # Fallback dari array close jika previousClose belum terisi
       if prev_f is None:
         quotes = (
             result_list[0].get("indicators", {}).get("quote", [{}])[0].get("close")
@@ -421,7 +460,11 @@ def ambil_info_usoil_oilprice():
     kode = data_obj.get("code") or "WTI_USD"
     harga_raw = data_obj.get("price")
     ubah_raw = data_obj.get("change_24h") or data_obj.get("change")
-    persen_raw = data_obj.get("change_24h_percent") or data_obj.get("percent_change")
+    persen_raw = (
+        data_obj.get("change_24h_percent")
+        or data_obj.get("percent_change")
+        or data_obj.get("change_percent")
+    )
     waktu_raw = (
         data_obj.get("created_at")
         or data_obj.get("updated_at")
@@ -431,6 +474,15 @@ def ambil_info_usoil_oilprice():
     harga_f = _to_float_aman(harga_raw)
     ubah_f = _to_float_aman(ubah_raw)
     persen_f = _to_float_aman(persen_raw)
+
+    # Jika OilPriceAPI tidak menyertakan field perubahan, hitung dari referensi harga penutupan WTI sebelumnya
+    if (ubah_f is None or persen_f is None) and harga_f is not None:
+      prev_ref, _ = _ambil_referensi_wti_yahoo()
+      if prev_ref is not None and prev_ref != 0:
+        if ubah_f is None:
+          ubah_f = round(harga_f - prev_ref, 2)
+        if persen_f is None:
+          persen_f = round(((harga_f - prev_ref) / prev_ref) * 100.0, 2)
 
     if persen_f is None and ubah_f is not None and harga_f is not None:
       dasar = harga_f - ubah_f
