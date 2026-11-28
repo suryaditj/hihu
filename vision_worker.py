@@ -35,7 +35,7 @@ JADWAL_NOTIF_WIB = {
         "Pembukaan / Transisi Sesi Asia (XAUUSD & BTCUSD)",
         (
             "Pergerakan pada jam ini berpotensi membentuk ayunan pembukaan dan"
-            " *fakeout* awal yang cukup agresif; hati-hati entry terlalu dini"
+            " *fakeout* awal yang cukup agresif, hati-hati entry terlalu dini"
             " sebelum struktur arah dan konfirmasi level benar-benar"
             " terbentuk."
         ),
@@ -45,7 +45,7 @@ JADWAL_NOTIF_WIB = {
         "Dinamika Lanjutan Sesi Asia (XAUUSD & BTCUSD)",
         (
             "Rawan terjadi *sweep* likuiditas dan hentakan mendadak di sekitar"
-            " *high/low* awal sesi; jaga *stop loss* tetap masuk akal dan"
+            " *high/low* awal sesi, jaga *stop loss* tetap masuk akal dan"
             " hindari mengejar candle impuls tanpa konfirmasi."
         ),
     ),
@@ -53,9 +53,9 @@ JADWAL_NOTIF_WIB = {
         "12:30 WIB",
         "Menjelang Pergantian Sesi Asia ke Eropa",
         (
-            "Memasuki masa transisi menuju sesi Eropa; reaksi market bisa"
+            "Memasuki masa transisi menuju sesi Eropa, reaksi market bisa"
             " berubah agresif secara tiba-tiba dan mematahkan konsolidasi"
-            " siang—waspada *breakout palsu* dan perhatikan area SNR/SND"
+            " siang, waspada *breakout palsu* dan perhatikan area SNR/SND"
             " kunci."
         ),
     ),
@@ -64,7 +64,7 @@ JADWAL_NOTIF_WIB = {
         "Overlap London–New York / Sesi AS",
         (
             "Likuiditas besar mulai masuk dan reaksi market berpotensi **sangat"
-            " agresif** serta penuh volatilitas tinggi; wajib hati-hati,"
+            " agresif** serta penuh volatilitas tinggi, wajib hati-hati,"
             " kurangi ukuran posisi bila perlu, dan tunggu konfirmasi jelas"
             " sebelum entry."
         ),
@@ -74,7 +74,7 @@ JADWAL_NOTIF_WIB = {
         "Puncak Aktivitas Sesi New York",
         (
             "Jam rawan lonjakan impuls tajam, *spread* melebar, dan pembalikan"
-            " arah mendadak pada XAUUSD maupun BTCUSD; ekstra hati-hati dan"
+            " arah mendadak pada XAUUSD maupun BTCUSD, ekstra hati-hati dan"
             " disiplin manajemen risiko ketat."
         ),
     ),
@@ -254,6 +254,11 @@ def bersihkan_teks_akhir_vision(teks):
       teks,
       flags=re.IGNORECASE,
   ).strip()
+  teks = re.sub(
+      r"(\*SINYAL\*\s*:\s*[^\n]+)\n(\*Timeframe\*)",
+      r"\1\n\n\2",
+      teks,
+  )
   return tempel_footer(teks)
 
 
@@ -271,16 +276,17 @@ def analisa_vision_multi(img_bytes_list, pair):
       " level harga langsung dari chart secara alami sesuai presisi pair"
       f" {pair}, lalu tulis hasil yang rapi, ringkas, dan jelas PERSIS"
       " dengan format berikut. WAJIB berikan sinyal pasti berupa 🔴 SELL"
-      " atau 🟢 BUY (DILARANG keras mengeluarkan WAIT; tentukan arah"
+      " atau 🟢 BUY (DILARANG keras mengeluarkan WAIT, tentukan arah"
       " BUY atau SELL yang paling dominan dan logis dari struktur chart),"
       " sertakan Area Entry, SL, TP 1, TP 2, TP 3 yang tegas, isi"
       " Propabilitas dengan estimasi keakuratan pembacaan chart dalam"
-      " persen, JANGAN meniru kalimat contoh statis pada Catatan Entry,"
+      " persen, gunakan tanda koma ',' secara wajar di kalimat penjelasan,"
+      " JANGAN meniru kalimat contoh statis pada Catatan Entry,"
       " dan JANGAN menulis daftar 'Chart TF #1: ...' di akhir pesan:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     📈 *{pair}* — *{label_mode}*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-      "🛜 *SINYAL* : 🔴 SELL\n"
+      "🛜 *SINYAL* : 🔴 SELL\n\n"
       "🕒 *Timeframe* : [daftar TF terdeteksi, misal H1 & M15 & M5]\n"
       "🎯 *Area Entry* : [range atau level dari chart]\n"
       "🛑 *SL* : [range atau level dari chart]\n"
@@ -290,9 +296,9 @@ def analisa_vision_multi(img_bytes_list, pair):
       "🔰 *Propabilitas* : [angka]%\n"
       "📌 *Reason Entry* :\n"
       "[1-2 kalimat singkat konfluensi struktur/level lintas TF yang"
-      " terlihat di chart]\n\n"
+      " terlihat di chart, gunakan koma sebelum klausa lanjutan]\n\n"
       "⚠️ *Catatan Entry* :\n"
-      "[1 kalimat analisa kondisi eksekusi spesifik dari analisa ini:"
+      "[1 kalimat analisa kondisi eksekusi spesifik dari analisa ini,"
       " konfirmasi TF kecil atau reaksi area supply/demand sesuai kondisi"
       " gambar]\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
@@ -447,7 +453,7 @@ def ambil_ringkasan_xauusd_24jam():
         badge = "➖"
         ubah_teks = "-"
         catatan = (
-            "Pergerakan 24 jam XAUUSD relatif datar; pantau batas range dan"
+            "Pergerakan 24 jam XAUUSD relatif datar, pantau batas range dan"
             " konfirmasi struktur sebelum entry."
         )
 
@@ -459,7 +465,7 @@ def ambil_ringkasan_xauusd_24jam():
             arah_teks = "Naik"
             badge = "🟢"
             catatan = (
-                "XAUUSD mencatatkan kenaikan dalam 24 jam terakhir; perhatikan"
+                "XAUUSD mencatatkan kenaikan dalam 24 jam terakhir, perhatikan"
                 " reaksi harga pada area resistance/supply terdekat dan"
                 " likuiditas pasar saat ini."
             )
@@ -467,7 +473,7 @@ def ambil_ringkasan_xauusd_24jam():
             arah_teks = "Turun"
             badge = "🔴"
             catatan = (
-                "XAUUSD mencatatkan penurunan dalam 24 jam terakhir; perhatikan"
+                "XAUUSD mencatatkan penurunan dalam 24 jam terakhir, perhatikan"
                 " reaksi harga pada area support/demand terdekat dan potensi"
                 " pantulan/kelanjutan tren."
             )
@@ -564,27 +570,27 @@ def dampak_dxy_ke_pairs(perubahan_float, persen_float):
 
   if arah == 0 or abs_pct < 0.15:
     return (
-        "Pergerakan DXY tergolong datar/tipis; tekanan makro ke XAUUSD dan"
+        "Pergerakan DXY tergolong datar/tipis, tekanan makro ke XAUUSD dan"
         " BTCUSD relatif netral, utamakan struktur chart masing-masing pair."
     )
 
   if arah > 0 and abs_pct >= 0.50:
     return (
-        "DXY menguat cukup kuat; XAUUSD berpotensi mendapat tekanan turun dan"
+        "DXY menguat cukup kuat, XAUUSD berpotensi mendapat tekanan turun dan"
         " BTCUSD rawan tertahan atau terkoreksi bila likuiditas USD mengetat."
     )
   if arah > 0:
     return (
-        "DXY menguat moderat; XAUUSD cenderung menghadapi hambatan naik dan"
+        "DXY menguat moderat, XAUUSD cenderung menghadapi hambatan naik dan"
         " BTCUSD perlu waspada pada area supply/resistance terdekat."
     )
   if arah < 0 and abs_pct >= 0.50:
     return (
-        "DXY melemah cukup kuat; XAUUSD berpeluang mendapat dorongan naik dan"
+        "DXY melemah cukup kuat, XAUUSD berpeluang mendapat dorongan naik dan"
         " BTCUSD sering diuntungkan oleh melemahnya dolar AS."
     )
   return (
-      "DXY melemah moderat; XAUUSD berpeluang bertahan/memantul naik dan"
+      "DXY melemah moderat, XAUUSD berpeluang bertahan/memantul naik dan"
       " BTCUSD mendapat ruang gerak positif selama struktur tetap terjaga."
   )
 
@@ -605,29 +611,29 @@ def dampak_usoil_ke_pairs(perubahan_float, persen_float):
 
   if arah == 0 or abs_pct < 0.40:
     return (
-        "Pergerakan WTI (USOIL) tergolong tenang; efek ke XAUUSD dan BTCUSD"
+        "Pergerakan WTI (USOIL) tergolong tenang, efek ke XAUUSD dan BTCUSD"
         " belum dominan, ikuti konfirmasi SNR/SND/BOS di chart utama."
     )
 
   if arah > 0 and abs_pct >= 1.50:
     return (
-        "USOIL melonjak tajam; potensi kekhawatiran inflasi energi bisa"
+        "USOIL melonjak tajam, potensi kekhawatiran inflasi energi bisa"
         " memicu volatilitas tinggi pada XAUUSD dan pergerakan berhati-hati di"
         " BTCUSD."
     )
   if arah > 0:
     return (
-        "USOIL naik moderat; perhatikan sentimen inflasi dan selera risiko"
+        "USOIL naik moderat, perhatikan sentimen inflasi dan selera risiko"
         " pasar sebelum mengambil posisi agresif di XAUUSD maupun BTCUSD."
     )
   if arah < 0 and abs_pct >= 1.50:
     return (
-        "USOIL turun cukup dalam; tekanan inflasi dari sisi energi cenderung"
+        "USOIL turun cukup dalam, tekanan inflasi dari sisi energi cenderung"
         " mereda dan volatilitas makro dapat memicu ayunan pada XAUUSD serta"
         " BTCUSD."
     )
   return (
-      "USOIL melemah moderat; dampak langsung ke XAUUSD dan BTCUSD bersifat"
+      "USOIL melemah moderat, dampak langsung ke XAUUSD dan BTCUSD bersifat"
       " terbatas, tetap pantau reaksi harga di level kunci."
   )
 
@@ -1124,7 +1130,7 @@ def proses_sekali(offset):
         user_tf_target.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            "📊 *ANALISA CHART AI VISION*\nPilih menu di tombol bawah:",
+            "📊 *PRIME CALL ANALYSIS*\nPilih menu di tombol bawah:",
             menu_utama_kb(),
             parse_mode="Markdown",
         )
@@ -1195,7 +1201,7 @@ def proses_sekali(offset):
         user_photo_queue.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            "📊 *ANALISA CHART AI VISION*\nPilih menu di tombol bawah:",
+            "📊 *PRIME CALL ANALYSIS*\nPilih menu di tombol bawah:",
             menu_utama_kb(),
             parse_mode="Markdown",
         )
