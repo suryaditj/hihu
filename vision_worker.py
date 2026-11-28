@@ -7,11 +7,19 @@ import xml.etree.ElementTree as ET
 import requests
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-GATEWAY_URL = os.environ["GATEWAY_URL"]
-GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"]
+GATEWAY_URL = os.environ["GATEWAY_URL"].strip()
+GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"].strip()
+
+GATEWAY_FALLBACK_URL = (
+    os.environ.get("GATEWAY_FALLBACK_URL") or ""
+).strip()
+
 GATEWAY_MODEL = (
-    os.environ.get("GATEWAY_MODEL") or "gpt-6.1-sol"
-).strip() or "gpt-6.1-sol"
+    os.environ.get("GATEWAY_MODEL") or "gemini-3.1-pro-preview"
+).strip() or "gemini-3.1-pro-preview"
+FALLBACK_VISION_MODEL = (
+    os.environ.get("FALLBACK_VISION_MODEL") or "gemini-3-flash-preview"
+).strip() or "gemini-3-flash-preview"
 
 OILPRICE_API_KEY = (os.environ.get("OILPRICE_API_KEY") or "").strip()
 NEWS_US_FEED_URL = (os.environ.get("NEWS_US_FEED_URL") or "").strip()
@@ -115,6 +123,23 @@ user_market = {}
 user_tf_target = {}
 user_photo_queue = {}
 terkirim_slot_notif = set()
+
+
+def bersihkan_nama_tg(raw_name):
+  bersih = re.sub(r"[*_`\[\]()~>#+=|{}.!-]", "", raw_name or "").strip()
+  return bersih or "Trader"
+
+
+def format_sapaan_start(from_user):
+  nama = bersihkan_nama_tg(
+      (from_user or {}).get("first_name")
+      or (from_user or {}).get("username")
+      or "Trader"
+  )
+  return (
+      f"Halo *{nama}*, selamat datang di *PRIME CALL ANALYSIS*.\n"
+      "Pilih menu di tombol bawah:"
+  )
 
 
 def menu_utama_kb():
@@ -262,6 +287,87 @@ def bersihkan_teks_akhir_vision(teks):
   return tempel_footer(teks)
 
 
+def _ekstrak_teks_dari_respons(data):
+  choices = data.get("choices") or []
+  if choices:
+    msg = choices[0].get("message") or {}
+    teks = msg.get("content")
+    if isinstance(teks, str) and teks.strip():
+      return teks.strip()
+    if isinstance(teks, list):
+      gabung = "".join(
+          part.get("text", "")
+          for part in teks
+          if isinstance(part, dict) and part.get("type") == "text"
+      ).strip()
+      if gabung:
+        return gabung
+
+  candidates = data.get("candidates") or []
+  if candidates:
+    parts = ((candidates[0].get("content") or {}).get("parts")) or []
+    gabung = "".join(
+        part.get("text", "")
+        for part in parts
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+    ).strip()
+    if gabung:
+      return gabung
+
+  return ""
+
+
+def _panggil_endpoint_vision(endpoint_url, model_name, prompt, img_bytes_list):
+  if not endpoint_url:
+    raise ValueError("Endpoint URL kosong")
+
+  if ":generateContent" in endpoint_url:
+    parts = [{"text": prompt}]
+    for idx, img_bytes in enumerate(img_bytes_list, start=1):
+      b64_img = base64.b64encode(img_bytes).decode("utf-8")
+      parts.append({"text": f"Chart TF #{idx}:"})
+      parts.append({
+          "inline_data": {
+              "mime_type": "image/jpeg",
+              "data": b64_img,
+          }
+      })
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {GATEWAY_API_KEY}",
+        "x-goog-api-key": GATEWAY_API_KEY,
+    }
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+    }
+  else:
+    content = [{"type": "text", "text": prompt}]
+    for idx, img_bytes in enumerate(img_bytes_list, start=1):
+      b64_img = base64.b64encode(img_bytes).decode("utf-8")
+      content.append({"type": "text", "text": f"Chart TF #{idx}:"})
+      content.append({
+          "type": "image_url",
+          "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
+      })
+
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {GATEWAY_API_KEY}",
+    }
+    payload = {
+        "model": model_name,
+        "messages": [{"role": "user", "content": content}],
+    }
+
+  res = requests.post(endpoint_url, headers=headers, json=payload, timeout=90)
+  res.raise_for_status()
+  teks = _ekstrak_teks_dari_respons(res.json())
+  if not teks:
+    raise ValueError(f"Respons kosong dari {endpoint_url}")
+  return bersihkan_teks_akhir_vision(teks)
+
+
 def analisa_vision_multi(img_bytes_list, pair):
   jumlah_tf = len(img_bytes_list)
   label_mode = (
@@ -273,15 +379,16 @@ def analisa_vision_multi(img_bytes_list, pair):
       f"Analisa chart {pair} pada {jumlah_tf} gambar timeframe ini"
       " menggunakan SMC / SND / SNR / FVG / BOS. Identifikasi timeframe tiap"
       " gambar, selaraskan arah struktur dari TF besar ke TF kecil, baca"
-      " level harga langsung dari chart secara alami sesuai presisi pair"
-      f" {pair}, lalu tulis hasil yang rapi, ringkas, dan jelas PERSIS"
-      " dengan format berikut. WAJIB berikan sinyal pasti berupa 🔴 SELL"
-      " atau 🟢 BUY (DILARANG keras mengeluarkan WAIT, tentukan arah"
-      " BUY atau SELL yang paling dominan dan logis dari struktur chart),"
-      " sertakan Area Entry, SL, TP 1, TP 2, TP 3 yang tegas, isi"
-      " Propabilitas dengan estimasi keakuratan pembacaan chart dalam"
-      " persen, gunakan tanda koma ',' secara wajar di kalimat penjelasan,"
-      " JANGAN meniru kalimat contoh statis pada Catatan Entry,"
+      " angka desimal harga PERSIS seperti yang tertulis pada sumbu harga atau"
+      " label di gambar chart tanpa membulatkan ke angka genap/desimal .00"
+      f" secara sembarangan sesuai presisi pair {pair}, lalu tulis hasil yang"
+      " rapi, ringkas, dan jelas PERSIS dengan format berikut. WAJIB berikan"
+      " sinyal pasti berupa 🔴 SELL atau 🟢 BUY (DILARANG keras mengeluarkan"
+      " WAIT, tentukan arah BUY atau SELL yang paling dominan dan logis dari"
+      " struktur chart), sertakan Area Entry, SL, TP 1, TP 2, TP 3 yang"
+      " tegas, isi Propabilitas dengan estimasi keakuratan pembacaan chart"
+      " dalam persen, gunakan tanda koma ',' secara wajar di kalimat"
+      " penjelasan, JANGAN meniru kalimat contoh statis pada Catatan Entry,"
       " dan JANGAN menulis daftar 'Chart TF #1: ...' di akhir pesan:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     📈 *{pair}* — *{label_mode}*\n"
@@ -304,44 +411,25 @@ def analisa_vision_multi(img_bytes_list, pair):
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
-  content = [{"type": "text", "text": prompt}]
-  for idx, img_bytes in enumerate(img_bytes_list, start=1):
-    b64_img = base64.b64encode(img_bytes).decode("utf-8")
-    content.append({"type": "text", "text": f"Chart TF #{idx}:"})
-    content.append({
-        "type": "image_url",
-        "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
-    })
+  url_cadangan = GATEWAY_FALLBACK_URL or GATEWAY_URL
 
-  headers = {
-      "Content-Type": "application/json",
-      "Authorization": f"Bearer {GATEWAY_API_KEY}",
-  }
-  payload = {
-      "model": GATEWAY_MODEL,
-      "messages": [{"role": "user", "content": content}],
-  }
+  try:
+    return _panggil_endpoint_vision(
+        GATEWAY_URL, GATEWAY_MODEL, prompt, img_bytes_list
+    )
+  except Exception as err_utama:
+    print(f"Fallback dari model utama ({GATEWAY_MODEL}) karena:", err_utama)
+    try:
+      return _panggil_endpoint_vision(
+          url_cadangan, FALLBACK_VISION_MODEL, prompt, img_bytes_list
+      )
+    except Exception as err_cadangan:
+      print(
+          f"Gagal juga di model fallback ({FALLBACK_VISION_MODEL}):",
+          err_cadangan,
+      )
 
-  res = requests.post(GATEWAY_URL, headers=headers, json=payload, timeout=90)
-  res.raise_for_status()
-  data = res.json()
-
-  choices = data.get("choices") or []
-  if choices:
-    msg = choices[0].get("message") or {}
-    teks = msg.get("content")
-    if isinstance(teks, str) and teks.strip():
-      return bersihkan_teks_akhir_vision(teks)
-    if isinstance(teks, list):
-      gabung = "".join(
-          part.get("text", "")
-          for part in teks
-          if isinstance(part, dict) and part.get("type") == "text"
-      ).strip()
-      if gabung:
-        return bersihkan_teks_akhir_vision(gabung)
-
-  return tempel_footer("Gagal membaca hasil analisa dari model GPT.")
+  return tempel_footer("Gagal membaca hasil analisa dari model AI Vision.")
 
 
 def _to_float_aman(val):
@@ -1122,7 +1210,8 @@ def proses_sekali(offset):
     if "message" in item:
       msg = item["message"]
       chat_id = msg["chat"]["id"]
-      user_id = msg["from"]["id"]
+      from_user = msg.get("from") or {}
+      user_id = from_user.get("id", chat_id)
       save_active_chat(chat_id)
 
       if msg.get("text") == "/start":
@@ -1130,7 +1219,7 @@ def proses_sekali(offset):
         user_tf_target.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            "📊 *PRIME CALL ANALYSIS*\nPilih menu di tombol bawah:",
+            format_sapaan_start(from_user),
             menu_utama_kb(),
             parse_mode="Markdown",
         )
@@ -1185,7 +1274,8 @@ def proses_sekali(offset):
       cb_msg = cb.get("message") or {}
       chat_id = cb_msg.get("chat", {}).get("id")
       cb_msg_id = cb_msg.get("message_id")
-      user_id = cb["from"]["id"]
+      from_user = cb.get("from") or {}
+      user_id = from_user.get("id", chat_id)
       data_cb = cb["data"]
       save_active_chat(chat_id)
 
@@ -1201,7 +1291,7 @@ def proses_sekali(offset):
         user_photo_queue.pop(user_id, None)
         kirim_pesan(
             chat_id,
-            "📊 *PRIME CALL ANALYSIS*\nPilih menu di tombol bawah:",
+            format_sapaan_start(from_user),
             menu_utama_kb(),
             parse_mode="Markdown",
         )
