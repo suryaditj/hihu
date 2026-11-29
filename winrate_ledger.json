@@ -1,0 +1,37 @@
+{
+  "signals": [
+    {
+      "id": "1795907602_7565078792_1",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "BTCUSD",
+      "direction": "SELL",
+      "created_ts": 1795907602,
+      "created_wib": "2026-11-29 06:13 WIB",
+      "outcome": "TP1",
+      "updated_wib": "2026-11-29 06:52 WIB"
+    },
+    {
+      "id": "1795911084_7565078792_2",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "BTCUSD",
+      "direction": "SELL",
+      "created_ts": 1795911084,
+      "created_wib": "2026-11-29 07:11 WIB",
+      "outcome": "TP1",
+      "updated_wib": "2026-11-29 10:46 WIB"
+    },
+    {
+      "id": "1795925107_7565078792_3",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "BTCUSD",
+      "direction": "SELL",
+      "created_ts": 1795925107,
+      "created_wib": "2026-11-29 11:05 WIB",
+      "outcome": null,
+      "updated_wib": null
+    }
+  ]
+}
