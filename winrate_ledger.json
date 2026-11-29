@@ -76,6 +76,61 @@
       "created_wib": "2026-11-29 15:05 WIB",
       "outcome": null,
       "updated_wib": null
+    },
+    {
+      "id": "1795940817_7565078792_8",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "BTCUSD",
+      "direction": "SELL",
+      "created_ts": 1795940817,
+      "created_wib": "2026-11-29 15:26 WIB",
+      "outcome": "TP1",
+      "updated_wib": "2026-11-29 16:57 WIB"
+    },
+    {
+      "id": "1795948543_7565078792_9",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "BTCUSD",
+      "direction": "SELL",
+      "created_ts": 1795948543,
+      "created_wib": "2026-11-29 17:35 WIB",
+      "outcome": "SL",
+      "updated_wib": "2026-11-29 18:01 WIB"
+    },
+    {
+      "id": "1795950147_7565078792_10",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "BTCUSD",
+      "direction": "SELL",
+      "created_ts": 1795950147,
+      "created_wib": "2026-11-29 18:02 WIB",
+      "outcome": "SL",
+      "updated_wib": "2026-11-29 18:38 WIB"
+    },
+    {
+      "id": "1795955163_7565078792_11",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "BTCUSD",
+      "direction": "SELL",
+      "created_ts": 1795955163,
+      "created_wib": "2026-11-29 19:26 WIB",
+      "outcome": null,
+      "updated_wib": null
+    },
+    {
+      "id": "1795956489_7565078792_12",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "BTCUSD",
+      "direction": "SELL",
+      "created_ts": 1795956489,
+      "created_wib": "2026-11-29 19:48 WIB",
+      "outcome": null,
+      "updated_wib": null
     }
   ]
 }
