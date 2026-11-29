@@ -187,6 +187,7 @@ TEKS_MENU_STANDAR = (
     "Pilih menu di tombol bawah:"
 )
 
+DISCLAIMER_TEKS = "📛 _Disclaimer: Ini hanya analisa, bukan akurasi pasti._"
 FOOTER_TEKS = "_prime call_ v1™"
 
 user_market = {}
@@ -471,6 +472,16 @@ def bersihkan_teks_akhir_vision(teks):
       r"\1\n\n\2",
       teks,
   )
+  garis = "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
+  if teks.endswith(garis):
+    teks = teks[: -len(garis)].rstrip()
+  teks = re.sub(
+      r"\n*\s*(?:📛\s*)?_?\*?Disclaimer\*?\s*:[^\n]*",
+      "",
+      teks,
+      flags=re.IGNORECASE,
+  ).strip()
+  teks = f"{teks}\n\n{DISCLAIMER_TEKS}"
   return tempel_footer_dengan_update(teks)
 
 
@@ -584,10 +595,11 @@ def analisa_vision_multi(img_bytes_list, pair):
       f" angka harga persis sesuai presisi {pair} pada sumbu/label chart"
       " tanpa membulatkan sembarang ke .00. Selaraskan arah dari TF besar ke"
       " TF kecil (jika multi-TF). Wajib pilih arah tegas 🔴 SELL atau 🟢 BUY"
-      " (dilarang WAIT), isi Area Entry, SL, TP 1–3 yang jelas, Propabilitas"
-      " (%), serta Reason Entry dan Catatan Entry dengan alur sebab-akibat"
-      " yang lugas dan alami (pakai koma seperlunya, tanpa kalimat contoh"
-      " statis atau daftar 'Chart TF #...' di akhir). Ikuti persis format:\n"
+      " (dilarang WAIT), isi Area Entry, SL, TP 1–3, Propabilitas (%), serta"
+      " Reason Entry dan Catatan Entry yang padat & jelas (masing-masing MAKSIMAL"
+      " 1 kalimat singkat berisi sebab-akibat inti, level utama, dan syarat"
+      " entry/batal; tanpa bertele-tele, tanpa kalimat contoh statis, dan"
+      " tanpa daftar 'Chart TF #...' di akhir). Ikuti persis format:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     📈 *{pair}* — *{label_mode}*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -600,9 +612,9 @@ def analisa_vision_multi(img_bytes_list, pair):
       "🏆 *TP 3* : [level chart]\n\n"
       "🔰 *Propabilitas* : [angka]%\n"
       "📌 *Reason Entry* :\n"
-      "[1-2 kalimat sebab-akibat struktur & level lintas TF]\n\n"
+      "[1 kalimat singkat sebab-akibat struktur & level utama]\n\n"
       "⚠️ *Catatan Entry* :\n"
-      "[1 kalimat kondisi eksekusi spesifik sesuai chart]\n\n"
+      "[1 kalimat singkat konfirmasi pullback & syarat batal]\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
@@ -1457,7 +1469,7 @@ def ambil_ringkasan_winrate():
     p_tot = p_tp + p_sl
     p_wr = (p_tp / p_tot * 100.0) if p_tot > 0 else 0.0
     baris_pair.append(
-        f"• {emoji_pair} *{kode_pair}* : {p_wr:.1f}% ({p_tp} Profit / {p_sl} Lose)"
+        f"• {emoji_pair} *{kode_pair}* : {p_wr:.1f}% | {p_tp} Profit • {p_sl} Lose"
     )
 
   return tempel_footer_dengan_update(
@@ -1468,8 +1480,8 @@ def ambil_ringkasan_winrate():
       f"🕒 *Update Rekap* : {update_rekap_teks}\n\n"
       f"📈 *Winrate Total* : {winrate_pct:.1f}%\n"
       f"• *Total Tercatat* : {total_tercatat} sinyal\n"
-      f"• *Profit (TP 1–3)* : {total_tp} (TP1: {tp1_count} | TP2:"
-      f" {tp2_count} | TP3: {tp3_count})\n"
+      f"• *Profit TP 1–3* : {total_tp} • TP1: {tp1_count} | TP2:"
+      f" {tp2_count} | TP3: {tp3_count}\n"
       f"• *Lose (SL)* : {sl_count}\n"
       f"• *Belum Ditandai* : {pending_count} sinyal\n\n"
       "📊 *Rincian Per Pair* :\n"
