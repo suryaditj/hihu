@@ -1805,13 +1805,15 @@ def proses_sekali(offset):
       save_active_chat(chat_id)
 
       if msg.get("text") == "/start":
+        bersihkan_pesan_langkah(user_id, chat_id)
         reset_sesi_user(user_id)
-        kirim_pesan(
+        mid = kirim_pesan(
             chat_id,
             ambil_teks_start_user(user_id, from_user),
             menu_utama_kb(),
             parse_mode="Markdown",
         )
+        catat_pesan_langkah(user_id, chat_id, mid)
 
       elif "photo" in msg:
         pair = user_market.get(user_id)
@@ -1941,12 +1943,13 @@ def proses_sekali(offset):
         bersihkan_pesan_langkah(user_id, chat_id)
         hapus_pesan(chat_id, cb_msg_id)
         reset_sesi_user(user_id)
-        kirim_pesan(
+        mid = kirim_pesan(
             chat_id,
             TEKS_MENU_STANDAR,
             menu_utama_kb(),
             parse_mode="Markdown",
         )
+        catat_pesan_langkah(user_id, chat_id, mid)
 
       elif data_cb == "ganti_pair":
         bersihkan_pesan_langkah(user_id, chat_id)
@@ -2051,6 +2054,8 @@ def proses_sekali(offset):
           )
 
       elif data_cb.startswith("info_"):
+        bersihkan_pesan_langkah(user_id, chat_id)
+        hapus_pesan(chat_id, cb_msg_id)
         topik = data_cb.replace("info_", "", 1)
         info_teks = ambil_info_non_vision(topik)
         kirim_pesan(
