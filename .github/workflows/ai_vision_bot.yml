@@ -2,7 +2,7 @@ name: PRIME CALL Vision Bot
 
 on:
   schedule:
-    - cron: "0 */6 * * *"
+    - cron: "0 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
           if [ -f requirements.txt ]; then
             pip install -r requirements.txt
           else
-            pip install requests
+            pip install requests pillow
           fi
 
       - name: Run PRIME CALL vision worker
