@@ -655,25 +655,55 @@ def bersihkan_teks_akhir_vision(teks):
 
 
 def _ekstrak_teks_dari_respons(data):
+  if not isinstance(data, dict):
+    return ""
+
   choices = data.get("choices") or []
-  if choices:
+  if choices and isinstance(choices[0], dict):
     msg = choices[0].get("message") or {}
-    teks = msg.get("content")
-    if isinstance(teks, str) and teks.strip():
-      return teks.strip()
-    if isinstance(teks, list):
-      gabung = "".join(
-          part.get("text", "")
-          for part in teks
-          if isinstance(part, dict)
-          and part.get("type") == "text"
-          and not part.get("thought")
-      ).strip()
-      if gabung:
-        return gabung
+    if isinstance(msg, dict):
+      teks = msg.get("content")
+      if isinstance(teks, str) and teks.strip():
+        return teks.strip()
+      if isinstance(teks, list):
+        gabung = "".join(
+            part.get("text", "")
+            for part in teks
+            if isinstance(part, dict)
+            and part.get("type") in ("text", "output_text", None)
+            and not part.get("thought")
+        ).strip()
+        if gabung:
+          return gabung
+        gabung_semua_list = "".join(
+            part.get("text", "")
+            for part in teks
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        ).strip()
+        if gabung_semua_list:
+          return gabung_semua_list
+
+    delta_teks = ((choices[0].get("delta") or {}).get("content"))
+    if isinstance(delta_teks, str) and delta_teks.strip():
+      return delta_teks.strip()
+
+  output_items = data.get("output") or []
+  if isinstance(output_items, list):
+    out_parts = []
+    for item in output_items:
+      if not isinstance(item, dict):
+        continue
+      if isinstance(item.get("text"), str) and item.get("text").strip():
+        out_parts.append(item["text"].strip())
+      for c in item.get("content") or []:
+        if isinstance(c, dict) and isinstance(c.get("text"), str):
+          out_parts.append(c["text"])
+    gabung_out = "".join(out_parts).strip()
+    if gabung_out:
+      return gabung_out
 
   candidates = data.get("candidates") or []
-  if candidates:
+  if candidates and isinstance(candidates[0], dict):
     parts = ((candidates[0].get("content") or {}).get("parts")) or []
     non_thought_parts = [
         part.get("text", "")
@@ -745,10 +775,15 @@ def _panggil_endpoint_vision(
   res = requests.post(
       endpoint_url, headers=headers, json=payload, timeout=timeout_sec
   )
-  res.raise_for_status()
+  if res.status_code >= 400:
+    detail_body = re.sub(r"\s+", " ", res.text or "").strip()[:180]
+    raise requests.HTTPError(
+        f"HTTP {res.status_code} ({model_name}): {detail_body}",
+        response=res,
+    )
   teks = _ekstrak_teks_dari_respons(res.json())
   if not teks:
-    raise ValueError(f"Respons kosong dari {endpoint_url}")
+    raise ValueError(f"Respons kosong dari {endpoint_url} ({model_name})")
   return bersihkan_teks_akhir_vision(teks)
 
 
@@ -849,9 +884,12 @@ def analisa_vision_multi(img_bytes_list, pair):
           f"Gagal juga di model fallback ({FALLBACK_VISION_MODEL}):",
           err_cadangan,
       )
+      ringkasan_err = re.sub(
+          r"\s+", " ", f"Utama: {err_utama} | Fallback: {err_cadangan}"
+      ).strip()[:240]
 
   return tempel_footer_dengan_update(
-      "Gagal membaca hasil analisa dari model AI Vision."
+      f"Gagal membaca hasil analisa dari model AI Vision.\n({ringkasan_err})"
   )
 
 
