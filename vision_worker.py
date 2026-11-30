@@ -217,6 +217,9 @@ TEKS_MENU_STANDAR = (
 
 DISCLAIMER_TEKS = "📛 _Disclaimer: Ini hanya analisa, bukan akurasi pasti._"
 FOOTER_TEKS = "_prime call_ v1™"
+TEKS_SIMPAN_RIWAYAT = (
+    "Riwayat berhasil disimpan, cek di winrate untuk melihat riwayat"
+)
 
 user_market = {}
 user_tf_target = {}
@@ -1686,6 +1689,26 @@ def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
     return None
 
 
+def edit_pesan_teks(chat_id, message_id, text, reply_markup=None, parse_mode=None):
+  if not chat_id or not message_id:
+    return
+  body = {
+      "chat_id": chat_id,
+      "message_id": message_id,
+      "text": text[:4000],
+      "reply_markup": reply_markup or {"inline_keyboard": []},
+  }
+  if parse_mode:
+    body["parse_mode"] = parse_mode
+  try:
+    resp = requests.post(f"{TG_API}/editMessageText", json=body, timeout=10)
+    if resp.status_code == 400 and parse_mode:
+      body.pop("parse_mode", None)
+      requests.post(f"{TG_API}/editMessageText", json=body, timeout=10)
+  except Exception:
+    pass
+
+
 def edit_reply_markup(chat_id, message_id, reply_markup=None):
   if not chat_id or not message_id:
     return
@@ -1928,7 +1951,9 @@ def proses_sekali(offset):
       data_cb = cb["data"]
       save_active_chat(chat_id)
 
-      edit_reply_markup(chat_id, cb_msg_id, {"inline_keyboard": []})
+      is_wr_callback = data_cb.startswith("wr_")
+      if not is_wr_callback:
+        edit_reply_markup(chat_id, cb_msg_id, {"inline_keyboard": []})
 
       try:
         requests.post(
@@ -1941,7 +1966,8 @@ def proses_sekali(offset):
 
       if data_cb == "menu_utama":
         bersihkan_pesan_langkah(user_id, chat_id)
-        hapus_pesan(chat_id, cb_msg_id)
+        if cb_msg_id and not cb_msg.get("text", "").startswith("⚡━━━━━━━━━━━━━━━━━━━━━━⚡"):
+          hapus_pesan(chat_id, cb_msg_id)
         reset_sesi_user(user_id)
         mid = kirim_pesan(
             chat_id,
@@ -1953,7 +1979,8 @@ def proses_sekali(offset):
 
       elif data_cb == "ganti_pair":
         bersihkan_pesan_langkah(user_id, chat_id)
-        hapus_pesan(chat_id, cb_msg_id)
+        if cb_msg_id and not cb_msg.get("text", "").startswith("⚡━━━━━━━━━━━━━━━━━━━━━━⚡"):
+          hapus_pesan(chat_id, cb_msg_id)
         reset_sesi_user(user_id)
         mid = kirim_pesan(
             chat_id,
@@ -1978,7 +2005,8 @@ def proses_sekali(offset):
       elif data_cb.startswith("ganti_tf_"):
         pair = data_cb.split("_", 2)[2].upper()
         bersihkan_pesan_langkah(user_id, chat_id)
-        hapus_pesan(chat_id, cb_msg_id)
+        if cb_msg_id and not cb_msg.get("text", "").startswith("⚡━━━━━━━━━━━━━━━━━━━━━━⚡"):
+          hapus_pesan(chat_id, cb_msg_id)
         user_market[user_id] = pair
         user_tf_target.pop(user_id, None)
         user_photo_queue.pop(user_id, None)
@@ -2047,9 +2075,21 @@ def proses_sekali(offset):
           sig_id = bagian[2]
           pair_sinyal = cari_pair_sinyal_winrate(sig_id)
           tandai_hasil_winrate(sig_id, outcome_kode)
+          teks_kartu_asal = (cb_msg.get("text") or "").strip()
+          if teks_kartu_asal:
+            teks_kartu_baru = f"{teks_kartu_asal}\n\n{TEKS_SIMPAN_RIWAYAT}"
+            edit_pesan_teks(
+                chat_id,
+                cb_msg_id,
+                teks_kartu_baru,
+                reply_markup={"inline_keyboard": []},
+                parse_mode="Markdown",
+            )
+          else:
+            edit_reply_markup(chat_id, cb_msg_id, {"inline_keyboard": []})
           kirim_pesan(
               chat_id,
-              "Riwayat berhasil disimpan, Cek Winrate untuk melihat hasil riwayat",
+              TEKS_SIMPAN_RIWAYAT,
               pasca_winrate_kb(pair_sinyal),
           )
 
