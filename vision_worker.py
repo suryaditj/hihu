@@ -10,22 +10,32 @@ from PIL import Image, ImageStat
 import requests
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+GEMINI_API_KEY = (os.environ.get("GEMINI_API_KEY") or "").strip()
+GATEWAY_API_KEY = (
+    os.environ.get("GATEWAY_API_KEY") or GEMINI_API_KEY
+).strip()
+if not GATEWAY_API_KEY:
+  raise KeyError("GEMINI_API_KEY atau GATEWAY_API_KEY wajib diatur.")
+
+GEMINI_DIRECT_MODE = not bool((os.environ.get("GATEWAY_URL") or "").strip())
 GATEWAY_URL = (
     os.environ.get("GATEWAY_URL")
-    or "https://api.relayrouter.ai/v1/chat/completions"
+    or (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        "{model}:generateContent"
+    )
 ).strip()
-GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"].strip()
 
 GATEWAY_FALLBACK_URL = (
     os.environ.get("GATEWAY_FALLBACK_URL") or ""
 ).strip()
 
 GATEWAY_MODEL = (
-    os.environ.get("GATEWAY_MODEL") or "claude-opus-5-5"
-).strip() or "claude-opus-5-5"
+    os.environ.get("GATEWAY_MODEL") or "gemini-2.5-flash"
+).strip() or "gemini-2.5-flash"
 FALLBACK_VISION_MODEL = (
-    os.environ.get("FALLBACK_VISION_MODEL") or "gemini-3.5-flash-lite"
-).strip() or "gemini-3.5-flash-lite"
+    os.environ.get("FALLBACK_VISION_MODEL") or "gemini-2.5-flash-lite"
+).strip() or "gemini-2.5-flash-lite"
 
 OILPRICE_API_KEY = (os.environ.get("OILPRICE_API_KEY") or "").strip()
 NEWS_US_FEED_URL = (os.environ.get("NEWS_US_FEED_URL") or "").strip()
@@ -727,13 +737,35 @@ def _ekstrak_teks_dari_respons(data):
   return ""
 
 
+def _bangun_url_endpoint(endpoint_url, model_name):
+  bersih_model = (model_name or "").strip()
+  if bersih_model.startswith("models/"):
+    bersih_model = bersih_model.split("/", 1)[1]
+  if not endpoint_url:
+    return (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{bersih_model}:generateContent"
+    )
+  if "{model}" in endpoint_url:
+    return endpoint_url.replace("{model}", bersih_model)
+  return endpoint_url
+
+
 def _panggil_endpoint_vision(
     endpoint_url, model_name, prompt, img_bytes_list, timeout_sec
 ):
-  if not endpoint_url:
+  target_url = _bangun_url_endpoint(endpoint_url, model_name)
+  if not target_url:
     raise ValueError("Endpoint URL kosong")
 
-  if ":generateContent" in endpoint_url:
+  api_key_aktif = (
+      GEMINI_API_KEY
+      if (GEMINI_DIRECT_MODE or ":generateContent" in target_url)
+      and GEMINI_API_KEY
+      else GATEWAY_API_KEY
+  )
+
+  if ":generateContent" in target_url:
     parts = [{"text": prompt}]
     for idx, img_bytes in enumerate(img_bytes_list, start=1):
       b64_img = base64.b64encode(img_bytes).decode("utf-8")
@@ -747,8 +779,7 @@ def _panggil_endpoint_vision(
 
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {GATEWAY_API_KEY}",
-        "x-goog-api-key": GATEWAY_API_KEY,
+        "x-goog-api-key": api_key_aktif,
     }
     payload = {
         "contents": [{"role": "user", "parts": parts}],
@@ -765,7 +796,7 @@ def _panggil_endpoint_vision(
 
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {GATEWAY_API_KEY}",
+        "Authorization": f"Bearer {api_key_aktif}",
     }
     payload = {
         "model": model_name,
@@ -773,7 +804,7 @@ def _panggil_endpoint_vision(
     }
 
   res = requests.post(
-      endpoint_url, headers=headers, json=payload, timeout=timeout_sec
+      target_url, headers=headers, json=payload, timeout=timeout_sec
   )
   if res.status_code >= 400:
     detail_body = re.sub(r"\s+", " ", res.text or "").strip()[:180]
@@ -783,7 +814,7 @@ def _panggil_endpoint_vision(
     )
   teks = _ekstrak_teks_dari_respons(res.json())
   if not teks:
-    raise ValueError(f"Respons kosong dari {endpoint_url} ({model_name})")
+    raise ValueError(f"Respons kosong dari {target_url} ({model_name})")
   return bersihkan_teks_akhir_vision(teks)
 
 
