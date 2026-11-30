@@ -340,6 +340,17 @@
       "created_wib": "2026-12-01 04:06 WIB",
       "outcome": null,
       "updated_wib": null
+    },
+    {
+      "id": "1796073428_7565078792_32",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "SIGNAL",
+      "created_ts": 1796073428,
+      "created_wib": "2026-12-01 04:17 WIB",
+      "outcome": null,
+      "updated_wib": null
     }
   ]
 }
