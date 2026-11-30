@@ -274,6 +274,17 @@
       "created_wib": "2026-12-01 02:03 WIB",
       "outcome": null,
       "updated_wib": null
+    },
+    {
+      "id": "1796066645_7565078792_26",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "SELL",
+      "created_ts": 1796066645,
+      "created_wib": "2026-12-01 02:24 WIB",
+      "outcome": "TP1",
+      "updated_wib": "2026-12-01 03:08 WIB"
     }
   ]
 }
