@@ -1766,24 +1766,42 @@ def proses_sekali(offset):
         )
 
       elif "photo" in msg:
-        now_ts = time.monotonic()
-        last_ts = user_last_photo_ts.get(user_id, 0.0)
-        if last_ts > 0 and (now_ts - last_ts) < PHOTO_COOLDOWN_SECONDS:
-          kirim_pesan(
-              chat_id,
-              "Terlalu cepat mengirim foto, beri jeda sebentar lalu kirim ulang.",
-          )
-          continue
-        user_last_photo_ts[user_id] = now_ts
-
         pair = user_market.get(user_id)
         target_tf = user_tf_target.get(user_id)
 
         if not pair or not target_tf:
+          now_ts = time.monotonic()
+          last_ts = user_last_photo_ts.get(user_id, 0.0)
+          if PHOTO_COOLDOWN_SECONDS > 0 and last_ts > 0 and (now_ts - last_ts) < PHOTO_COOLDOWN_SECONDS:
+            kirim_pesan(
+                chat_id,
+                "Terlalu cepat mengirim foto, beri jeda sebentar lalu kirim ulang.",
+            )
+            continue
+          user_last_photo_ts[user_id] = now_ts
           kirim_pesan(
               chat_id,
               PESAN_PILIH_TF,
               pilih_tf_kb(pair or "XAUUSD"),
+          )
+          continue
+
+        antrean_saat_ini = user_photo_queue.get(user_id) or {}
+        jumlah_terkumpul = len(antrean_saat_ini.get("photos") or [])
+        if jumlah_terkumpul >= target_tf:
+          now_ts = time.monotonic()
+          last_ts = user_last_photo_ts.get(user_id, 0.0)
+          if PHOTO_COOLDOWN_SECONDS > 0 and last_ts > 0 and (now_ts - last_ts) < PHOTO_COOLDOWN_SECONDS:
+            kirim_pesan(
+                chat_id,
+                "Terlalu cepat mengirim foto, beri jeda sebentar lalu kirim ulang.",
+            )
+            continue
+          user_last_photo_ts[user_id] = now_ts
+          kirim_pesan(
+              chat_id,
+              f"Jumlah foto sudah melebihi {target_tf}TF yang dipilih.",
+              antrean_tf_kb(pair, target_tf),
           )
           continue
 
@@ -1795,6 +1813,15 @@ def proses_sekali(offset):
         img_bytes = requests.get(f"{TG_FILE_API}/{file_path}", timeout=15).content
 
         if not cek_gambar_chart_valid(img_bytes):
+          now_ts = time.monotonic()
+          last_ts = user_last_photo_ts.get(user_id, 0.0)
+          if PHOTO_COOLDOWN_SECONDS > 0 and last_ts > 0 and (now_ts - last_ts) < PHOTO_COOLDOWN_SECONDS:
+            kirim_pesan(
+                chat_id,
+                "Terlalu cepat mengirim foto, beri jeda sebentar lalu kirim ulang.",
+            )
+            continue
+          user_last_photo_ts[user_id] = now_ts
           kirim_pesan(
               chat_id,
               "Foto bukan chart trading yang jelas, kirim screenshot chart yang valid.",
@@ -1807,6 +1834,15 @@ def proses_sekali(offset):
         )
         detected_pair = deteksi_pair_dari_teks(teks_label_foto)
         if detected_pair and detected_pair != pair:
+          now_ts = time.monotonic()
+          last_ts = user_last_photo_ts.get(user_id, 0.0)
+          if PHOTO_COOLDOWN_SECONDS > 0 and last_ts > 0 and (now_ts - last_ts) < PHOTO_COOLDOWN_SECONDS:
+            kirim_pesan(
+                chat_id,
+                "Terlalu cepat mengirim foto, beri jeda sebentar lalu kirim ulang.",
+            )
+            continue
+          user_last_photo_ts[user_id] = now_ts
           kirim_pesan(chat_id, PESAN_PAIR_BERBEDA)
           continue
 
