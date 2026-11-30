@@ -40,9 +40,7 @@ jobs:
       - name: Run PRIME CALL vision worker
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
-          GATEWAY_API_KEY: ${{ secrets.GATEWAY_API_KEY }}
-          GATEWAY_FALLBACK_URL: ${{ secrets.GATEWAY_FALLBACK_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GATEWAY_MODEL: ${{ secrets.GATEWAY_MODEL }}
           FALLBACK_VISION_MODEL: ${{ secrets.FALLBACK_VISION_MODEL }}
           OILPRICE_API_KEY: ${{ secrets.OILPRICE_API_KEY }}
