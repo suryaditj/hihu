@@ -2122,18 +2122,7 @@ def proses_sekali(offset):
           sig_id = bagian[2]
           pair_sinyal = cari_pair_sinyal_winrate(sig_id)
           tandai_hasil_winrate(sig_id, outcome_kode)
-          teks_kartu_asal = (cb_msg.get("text") or "").strip()
-          if teks_kartu_asal:
-            teks_kartu_baru = f"{teks_kartu_asal}\n\n{TEKS_SIMPAN_RIWAYAT}"
-            edit_pesan_teks(
-                chat_id,
-                cb_msg_id,
-                teks_kartu_baru,
-                reply_markup={"inline_keyboard": []},
-                parse_mode="Markdown",
-            )
-          else:
-            edit_reply_markup(chat_id, cb_msg_id, {"inline_keyboard": []})
+          edit_reply_markup(chat_id, cb_msg_id, {"inline_keyboard": []})
           kirim_pesan(
               chat_id,
               TEKS_SIMPAN_RIWAYAT,
