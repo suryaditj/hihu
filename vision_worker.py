@@ -430,16 +430,20 @@ def antrean_tf_kb(pair, target_tf):
   }
 
 
+def baris_tp_sl_kb(signal_id):
+  return [
+      {"text": "🏆 TP 1", "callback_data": f"wr_TP1_{signal_id}"},
+      {"text": "🏆 TP 2", "callback_data": f"wr_TP2_{signal_id}"},
+      {"text": "🏆 TP 3", "callback_data": f"wr_TP3_{signal_id}"},
+      {"text": "🛑 SL", "callback_data": f"wr_SL_{signal_id}"},
+  ]
+
+
 def hasil_sinyal_kb(signal_id, pair):
   target_pair = pair or "XAUUSD"
   return {
       "inline_keyboard": [
-          [
-              {"text": "🏆 TP 1", "callback_data": f"wr_TP1_{signal_id}"},
-              {"text": "🏆 TP 2", "callback_data": f"wr_TP2_{signal_id}"},
-              {"text": "🏆 TP 3", "callback_data": f"wr_TP3_{signal_id}"},
-              {"text": "🛑 SL", "callback_data": f"wr_SL_{signal_id}"},
-          ],
+          baris_tp_sl_kb(signal_id),
           [
               {"text": "⬅️ Ganti Pair", "callback_data": "ganti_pair"},
               {"text": "🔄 Ganti TF", "callback_data": f"ganti_tf_{target_pair}"},
@@ -460,6 +464,38 @@ def pasca_winrate_kb(pair):
           ],
       ]
   }
+
+
+def _ekstrak_signal_id_dari_markup(reply_markup):
+  if not isinstance(reply_markup, dict):
+    return None
+  for baris in reply_markup.get("inline_keyboard") or []:
+    if not isinstance(baris, list):
+      continue
+    for tombol in baris:
+      if not isinstance(tombol, dict):
+        continue
+      cb_data = str(tombol.get("callback_data") or "")
+      m = re.match(r"^wr_(?:TP1|TP2|TP3|SL)_(.+)$", cb_data)
+      if m:
+        return m.group(1)
+  return None
+
+
+def _adalah_kartu_analisa(cb_msg):
+  if not isinstance(cb_msg, dict):
+    return False
+  teks = str(cb_msg.get("text") or "")
+  if "SINYAL" in teks and "Timeframe" in teks:
+    return True
+  return _ekstrak_signal_id_dari_markup(cb_msg.get("reply_markup")) is not None
+
+
+def _markup_setelah_klik_navigasi_kartu(cb_msg):
+  sig_id = _ekstrak_signal_id_dari_markup((cb_msg or {}).get("reply_markup"))
+  if sig_id:
+    return {"inline_keyboard": [baris_tp_sl_kb(sig_id)]}
+  return {"inline_keyboard": []}
 
 
 def load_offset():
@@ -731,6 +767,31 @@ def analisa_vision_multi(img_bytes_list, pair):
       if pair == "XAUUSD"
       else ""
   )
+  aturan_pullback_koreksi_dua_arah = (
+      " Baca secara simetris peluang pullback / koreksi terukur dua arah"
+      " (BUY koreksi maupun SELL koreksi), termasuk pada kombinasi"
+      " timeframe mikro (seperti M15 • M5 • M1) maupun TF lebih besar:"
+      " (1) Untuk BUY koreksi (saat struktur/tren acuan atau TF lebih besar"
+      " sedang turun atau terkoreksi turun, atau pada TF mikro), tangkap"
+      " reaksi pada zona demand/support bawah atau liquidity sweep di bawah"
+      " swing low terdekat yang diikuti pelemahan jual atau BOS naik mikro"
+      " sebagai peluang koreksi naik terukur (bukan otomatis dianggap"
+      " pembalikan tren besar); (2) Untuk SELL koreksi (saat struktur/tren"
+      " acuan atau TF lebih besar sedang naik atau terkoreksi naik, atau"
+      " pada TF mikro), tangkap reaksi pada zona supply/resistance atas atau"
+      " liquidity sweep di atas swing high terdekat yang diikuti pelemahan"
+      " beli atau BOS turun mikro sebagai peluang koreksi turun terukur"
+      " (bukan otomatis dianggap pembalikan tren besar). Untuk setup"
+      " pullback/koreksi dua arah, susun TP 1–3 bertahap dan realistis ke"
+      " hambatan/likuiditas terdekat yang wajar (TP1 ke batas awal/ayunan"
+      " terdekat agar mudah diamankan, TP2 ke area hambatan/likuiditas"
+      " koreksi terdekat, TP3 hanya lebih jauh bila momentum koreksi"
+      " berlanjut melewati TP2 tanpa memaksakan target kejauhan melawan"
+      " arah utama), letakkan TP sedikit sebelum batas atas/bawah hambatan,"
+      " jaga proporsi risiko & pengamanan bertahap saat TP1 tercapai, serta"
+      " tetapkan syarat batal yang ketat di TF terkecil jika penutupan"
+      " candle menembus level invalidasi spesifik di luar zona acuan."
+  )
   prompt = (
       f"Analisa {jumlah_tf} chart {pair} memakai SMC/SND/SNR/FVG/BOS secara"
       " alami sesuai pembacaan chart. Pastikan label/pair pada chart cocok"
@@ -742,24 +803,25 @@ def analisa_vision_multi(img_bytes_list, pair):
       " tertahan/melemah, baca koreksi turun untuk SELL terukur sampai tanda"
       " turun berhenti, bedakan koreksi sementara vs pembalikan kuat, serta"
       " tetap buka peluang dua arah bila struktur chart mendukung."
-      f"{catatan_tp_xau} Wajib pilih arah tegas 🔴 SELL atau 🟢 BUY"
-      " (dilarang WAIT). Sajikan dua opsi entry secara alami dari pembacaan"
-      " chart: Low Risk (jarak entry sedikit lebih jauh/konservatif sesuai"
-      " zona struktur chart) dan High Risk (jarak entry lebih agresif/dekat"
-      " sesuai struktur chart), masing-masing dengan Entry, SL, TP 1–3 yang"
-      " terukur wajar tanpa melebar berlebihan, serta label '⚠️ *Catatan entry* :'"
-      " yang simpel dan langsung berisi tepat 2 kalimat memakai titik (.)"
-      " saja tanpa titik koma (;): Kalimat 1 wajib mengikuti pola 'Tunggu"
-      " [tanda visual: rejection wick / candle bearish atau bullish / pullback"
-      " melemah / tutup body candle] di area [rentang Entry blok tersebut]"
-      " pada zona [TF paling kecil & zona/level acuan]. Kalimat 2 wajib"
-      " mengikuti pola 'Batal jika [TF paling kecil] candle bearish/bullish"
-      " close di atas/bawah [level batal spesifik selain SL].'"
-      " Pada '📌 *Reason Entry* :', jelaskan secara simpel dan singkat kondisi"
-      f" market dari {jumlah_tf} TF secara berurutan dari TF terbesar ke TF"
-      " terkecil (1 kalimat ringkas per TF). Tanpa bertele-tele, tanpa kalimat"
-      " contoh statis, dan tanpa daftar 'Chart TF #...' di akhir."
-      " Ikuti persis format:\n"
+      f"{catatan_tp_xau}{aturan_pullback_koreksi_dua_arah} Wajib pilih arah"
+      " tegas 🔴 SELL atau 🟢 BUY (dilarang WAIT). Sajikan dua opsi entry"
+      " secara alami dari pembacaan chart: Low Risk (jarak entry sedikit"
+      " lebih jauh/konservatif sesuai zona struktur chart) dan High Risk"
+      " (jarak entry lebih agresif/dekat sesuai struktur chart), masing-masing"
+      " dengan Entry, SL, TP 1–3 yang terukur wajar tanpa melebar"
+      " berlebihan, serta label '⚠️ *Catatan entry* :' yang simpel dan"
+      " langsung berisi tepat 2 kalimat memakai titik (.) saja tanpa titik"
+      " koma (;): Kalimat 1 wajib mengikuti pola 'Tunggu [tanda visual:"
+      " rejection wick / candle bearish atau bullish / pullback melemah /"
+      " tutup body candle] di area [rentang Entry blok tersebut] pada zona"
+      " [TF paling kecil & zona/level acuan]. Kalimat 2 wajib mengikuti pola"
+      " 'Batal jika [TF paling kecil] candle bearish/bullish close di"
+      " atas/bawah [level batal spesifik selain SL].' Pada '📌 *Reason"
+      " Entry* :', jelaskan secara simpel dan singkat kondisi market dari"
+      f" {jumlah_tf} TF secara berurutan dari TF terbesar ke TF terkecil (1"
+      " kalimat ringkas per TF). Tanpa bertele-tele, tanpa kalimat contoh"
+      " statis, dan tanpa daftar 'Chart TF #...' di akhir. Ikuti persis"
+      " format:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"📈 *{pair}* — *{label_mode}*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
@@ -1952,8 +2014,14 @@ def proses_sekali(offset):
       save_active_chat(chat_id)
 
       is_wr_callback = data_cb.startswith("wr_")
+      is_kartu = _adalah_kartu_analisa(cb_msg)
       if not is_wr_callback:
-        edit_reply_markup(chat_id, cb_msg_id, {"inline_keyboard": []})
+        markup_baru = (
+            _markup_setelah_klik_navigasi_kartu(cb_msg)
+            if is_kartu
+            else {"inline_keyboard": []}
+        )
+        edit_reply_markup(chat_id, cb_msg_id, markup_baru)
 
       try:
         requests.post(
@@ -1966,7 +2034,7 @@ def proses_sekali(offset):
 
       if data_cb == "menu_utama":
         bersihkan_pesan_langkah(user_id, chat_id)
-        if cb_msg_id and not cb_msg.get("text", "").startswith("⚡━━━━━━━━━━━━━━━━━━━━━━⚡"):
+        if cb_msg_id and not is_kartu:
           hapus_pesan(chat_id, cb_msg_id)
         reset_sesi_user(user_id)
         mid = kirim_pesan(
@@ -1979,7 +2047,7 @@ def proses_sekali(offset):
 
       elif data_cb == "ganti_pair":
         bersihkan_pesan_langkah(user_id, chat_id)
-        if cb_msg_id and not cb_msg.get("text", "").startswith("⚡━━━━━━━━━━━━━━━━━━━━━━⚡"):
+        if cb_msg_id and not is_kartu:
           hapus_pesan(chat_id, cb_msg_id)
         reset_sesi_user(user_id)
         mid = kirim_pesan(
@@ -2005,7 +2073,7 @@ def proses_sekali(offset):
       elif data_cb.startswith("ganti_tf_"):
         pair = data_cb.split("_", 2)[2].upper()
         bersihkan_pesan_langkah(user_id, chat_id)
-        if cb_msg_id and not cb_msg.get("text", "").startswith("⚡━━━━━━━━━━━━━━━━━━━━━━⚡"):
+        if cb_msg_id and not is_kartu:
           hapus_pesan(chat_id, cb_msg_id)
         user_market[user_id] = pair
         user_tf_target.pop(user_id, None)
