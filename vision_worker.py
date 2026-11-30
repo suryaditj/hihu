@@ -222,10 +222,41 @@ user_market = {}
 user_tf_target = {}
 user_photo_queue = {}
 user_last_photo_ts = {}
+user_step_msgs = {}
 terkirim_slot_notif = set()
 
 
-def reset_sesi_user(user_id):
+def catat_pesan_langkah(user_id, chat_id, msg_id):
+  if not user_id or not chat_id or not msg_id:
+    return
+  bucket = user_step_msgs.setdefault(user_id, {})
+  ids = bucket.setdefault(chat_id, [])
+  if msg_id not in ids:
+    ids.append(msg_id)
+
+
+def bersihkan_pesan_langkah(user_id, chat_id=None):
+  bucket = user_step_msgs.get(user_id)
+  if not bucket:
+    return
+  if chat_id is not None:
+    ids = bucket.pop(chat_id, [])
+    for mid in ids:
+      hapus_pesan(chat_id, mid)
+    if not bucket:
+      user_step_msgs.pop(user_id, None)
+  else:
+    for cid, ids in list(bucket.items()):
+      for mid in ids:
+        hapus_pesan(cid, mid)
+    user_step_msgs.pop(user_id, None)
+
+
+def reset_sesi_user(user_id, bersihkan_chat=False):
+  if bersihkan_chat:
+    bersihkan_pesan_langkah(user_id)
+  else:
+    user_step_msgs.pop(user_id, None)
   user_market.pop(user_id, None)
   user_tf_target.pop(user_id, None)
   user_photo_queue.pop(user_id, None)
@@ -698,38 +729,45 @@ def analisa_vision_multi(img_bytes_list, pair):
       else ""
   )
   prompt = (
-      f"Analisa {jumlah_tf} chart {pair} memakai SMC/SND/SNR/FVG/BOS. Pastikan"
-      f" label/pair pada chart cocok dengan {pair}; jika ada chart yang jelas"
-      f" milik pair lain, balas tepat '{PESAN_PAIR_BERBEDA}'. Baca angka harga"
-      f" persis sesuai presisi {pair} pada sumbu/label chart tanpa"
-      " membulatkan sembarang ke .00. Selaraskan arah dari TF besar ke TF"
-      " kecil (jika multi-TF), utamakan arah searah tren bila tersedia,"
-      " hindari memaksakan BUY di pucuk yang tertahan/melemah, baca koreksi"
-      " turun untuk SELL terukur sampai tanda turun berhenti, bedakan"
-      " koreksi sementara vs pembalikan kuat, serta tetap buka peluang dua"
-      " arah bila struktur chart mendukung."
+      f"Analisa {jumlah_tf} chart {pair} memakai SMC/SND/SNR/FVG/BOS secara"
+      " alami sesuai pembacaan chart. Pastikan label/pair pada chart cocok"
+      f" dengan {pair}; jika ada chart yang jelas milik pair lain, balas tepat"
+      f" '{PESAN_PAIR_BERBEDA}'. Baca angka harga persis sesuai presisi"
+      f" {pair} pada sumbu/label chart tanpa membulatkan sembarang ke .00."
+      " Selaraskan arah dari TF besar ke TF kecil (jika multi-TF), utamakan"
+      " arah searah tren bila tersedia, hindari memaksakan BUY di pucuk yang"
+      " tertahan/melemah, baca koreksi turun untuk SELL terukur sampai tanda"
+      " turun berhenti, bedakan koreksi sementara vs pembalikan kuat, serta"
+      " tetap buka peluang dua arah bila struktur chart mendukung."
       f"{catatan_tp_xau} Wajib pilih arah tegas 🔴 SELL atau 🟢 BUY"
-      " (dilarang WAIT), isi Area Entry, SL, TP 1–3, Propabilitas (%), serta"
-      " Reason Entry dan Catatan Entry yang padat & jelas (masing-masing MAKSIMAL"
-      " 1 kalimat singkat berisi sebab-akibat inti, level utama, dan syarat"
-      " entry/batal yang selaras dengan Area Entry; tanpa bertele-tele, tanpa"
-      " kalimat contoh statis, dan tanpa daftar 'Chart TF #...' di akhir)."
+      " (dilarang WAIT). Sajikan dua opsi entry secara alami dari pembacaan"
+      " chart: Low Risk (jarak entry sedikit lebih jauh/konservatif sesuai"
+      " zona struktur chart) dan High Risk (jarak entry lebih agresif/dekat"
+      " sesuai struktur chart), masing-masing dengan Entry, SL, TP 1–3,"
+      " serta Catatan singkat yang menyebut rentang harga entry, nama/level"
+      " zona acuan (misal supply/demand/FVG/SNR), dan syarat batal yang"
+      " spesifik (tidak menyamai level SL). Sertakan Propabilitas (%) dan"
+      " Reason Entry singkat; tanpa bertele-tele, tanpa kalimat contoh"
+      " statis, dan tanpa daftar 'Chart TF #...' di akhir."
       " Ikuti persis format:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-      f"     📈 *{pair}* — *{label_mode}*\n"
-      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-      "🛜 *SINYAL* : 🔴 SELL\n\n"
-      "🕒 *Timeframe* : [TF terdeteksi]\n"
-      "🎯 *Area Entry* : [level/range chart]\n"
-      "🛑 *SL* : [level/range chart]\n"
-      "🏆 *TP 1* : [level chart]\n"
-      "🏆 *TP 2* : [level chart]\n"
-      "🏆 *TP 3* : [level chart]\n\n"
+      f"📈 *{pair}* — *{label_mode}*\n"
+      "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
+      "🛜 *SINYAL* : 🔴 SELL\n"
+      "🕒 *Timeframe* : [TF terdeteksi]\n\n"
+      "🟢 *Low Risk*\n"
+      "🎯 *Entry* : [rentang level chart]\n"
+      "🛑 *SL* : [level chart]\n"
+      "🏆 *TP* : [TP1] / [TP2] / [TP3]\n"
+      "⚠️ *Catatan* : [singkat: rentang entry, nama/level zona acuan & syarat batal]\n\n"
+      "🔴 *High Risk*\n"
+      "🎯 *Entry* : [rentang level chart]\n"
+      "🛑 *SL* : [level chart]\n"
+      "🏆 *TP* : [TP1] / [TP2] / [TP3]\n"
+      "⚠️ *Catatan* : [singkat: rentang entry, nama/level zona acuan & syarat batal]\n\n"
       "🔰 *Propabilitas* : [angka]%\n"
       "📌 *Reason Entry* :\n"
       "[1 kalimat singkat sebab-akibat struktur, arah tren/koreksi & level utama]\n\n"
-      "⚠️ *Catatan Entry* :\n"
-      "[1 kalimat singkat konfirmasi pullback & syarat batal selaras area entry]\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
@@ -1713,13 +1751,14 @@ def cek_notifikasi_otomatis_wib():
 def jalankan_analisa_antrean(user_id):
   antrean = user_photo_queue.pop(user_id, None)
   if not antrean or not antrean["photos"]:
-    reset_sesi_user(user_id)
+    reset_sesi_user(user_id, bersihkan_chat=True)
     return
 
   chat_id = antrean["chat_id"]
   pair = antrean["pair"]
   photos = antrean["photos"]
 
+  bersihkan_pesan_langkah(user_id, chat_id)
   msg_tunggu_id = kirim_pesan(chat_id, "🔎 Mohon Tunggu, sedang menganalisa.....")
   try:
     hasil = analisa_vision_multi(photos, pair)
@@ -1779,11 +1818,12 @@ def proses_sekali(offset):
             )
             continue
           user_last_photo_ts[user_id] = now_ts
-          kirim_pesan(
+          mid = kirim_pesan(
               chat_id,
               PESAN_PILIH_TF,
               pilih_tf_kb(pair or "XAUUSD"),
           )
+          catat_pesan_langkah(user_id, chat_id, mid)
           continue
 
         antrean_saat_ini = user_photo_queue.get(user_id) or {}
@@ -1860,6 +1900,9 @@ def proses_sekali(offset):
         antrean["target_tf"] = target_tf
         antrean["photos"].append(img_bytes)
 
+        if len(antrean["photos"]) == 1:
+          bersihkan_pesan_langkah(user_id, chat_id)
+
         if len(antrean["photos"]) >= target_tf:
           jalankan_analisa_antrean(user_id)
 
@@ -1886,6 +1929,8 @@ def proses_sekali(offset):
         pass
 
       if data_cb == "menu_utama":
+        bersihkan_pesan_langkah(user_id, chat_id)
+        hapus_pesan(chat_id, cb_msg_id)
         reset_sesi_user(user_id)
         kirim_pesan(
             chat_id,
@@ -1895,8 +1940,10 @@ def proses_sekali(offset):
         )
 
       elif data_cb == "ganti_pair":
+        bersihkan_pesan_langkah(user_id, chat_id)
+        hapus_pesan(chat_id, cb_msg_id)
         reset_sesi_user(user_id)
-        kirim_pesan(
+        mid = kirim_pesan(
             chat_id,
             "Silahkan pilih pair:",
             {
@@ -1914,29 +1961,36 @@ def proses_sekali(offset):
                 ]
             },
         )
+        catat_pesan_langkah(user_id, chat_id, mid)
 
       elif data_cb.startswith("ganti_tf_"):
         pair = data_cb.split("_", 2)[2].upper()
+        bersihkan_pesan_langkah(user_id, chat_id)
+        hapus_pesan(chat_id, cb_msg_id)
         user_market[user_id] = pair
         user_tf_target.pop(user_id, None)
         user_photo_queue.pop(user_id, None)
-        kirim_pesan(
+        mid = kirim_pesan(
             chat_id,
             f"✅ Pair *{pair}*.\nSilahkan pilih TF:",
             pilih_tf_kb(pair),
             parse_mode="Markdown",
         )
+        catat_pesan_langkah(user_id, chat_id, mid)
 
       elif data_cb.startswith("market_"):
         pair = data_cb.split("_", 1)[1].upper()
+        bersihkan_pesan_langkah(user_id, chat_id)
+        hapus_pesan(chat_id, cb_msg_id)
         reset_sesi_user(user_id)
         user_market[user_id] = pair
-        kirim_pesan(
+        mid = kirim_pesan(
             chat_id,
             f"✅ Pair *{pair}* dipilih.\nSilahkan pilih TF:",
             pilih_tf_kb(pair),
             parse_mode="Markdown",
         )
+        catat_pesan_langkah(user_id, chat_id, mid)
 
       elif data_cb.startswith("tf_"):
         bagian = data_cb.split("_", 2)
@@ -1946,6 +2000,8 @@ def proses_sekali(offset):
             if len(bagian) > 2
             else user_market.get(user_id, "XAUUSD")
         )
+        bersihkan_pesan_langkah(user_id, chat_id)
+        hapus_pesan(chat_id, cb_msg_id)
         user_market[user_id] = pair
         user_tf_target[user_id] = target_tf
         user_photo_queue[user_id] = {
@@ -1954,14 +2010,17 @@ def proses_sekali(offset):
             "target_tf": target_tf,
             "photos": [],
         }
-        kirim_pesan(
+        mid = kirim_pesan(
             chat_id,
             format_pesan_antrean_tf(target_tf),
             antrean_tf_kb(pair, target_tf),
             parse_mode="Markdown",
         )
+        catat_pesan_langkah(user_id, chat_id, mid)
 
       elif data_cb.startswith("batal_tf_"):
+        bersihkan_pesan_langkah(user_id, chat_id)
+        hapus_pesan(chat_id, cb_msg_id)
         reset_sesi_user(user_id)
         kirim_pesan(
             chat_id,
