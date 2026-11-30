@@ -1,10 +1,12 @@
 import base64
 from datetime import datetime, timedelta, timezone
+import io
 import json
 import os
 import re
 import time
 import xml.etree.ElementTree as ET
+from PIL import Image, ImageStat
 import requests
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -44,10 +46,36 @@ FALLBACK_VISION_TIMEOUT_SECONDS = int(
     os.environ.get("FALLBACK_VISION_TIMEOUT_SECONDS", "30")
 )
 
+PHOTO_COOLDOWN_SECONDS = float(
+    os.environ.get("PHOTO_COOLDOWN_SECONDS", "1.5")
+)
+MAX_PHOTO_BYTES = int(os.environ.get("MAX_PHOTO_BYTES", str(12 * 1024 * 1024)))
+
 DEFAULT_NEWS_US_URL = (
     "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 )
 WIB_TZ = timezone(timedelta(hours=7))
+
+PESAN_PILIH_TF = "Silahkan pilih TF "
+PESAN_PAIR_BERBEDA = "Pair berbeda, cocokan pair anda"
+
+PAIR_ALIASES = {
+    "XAUUSD": (
+        "XAUUSD",
+        "XAUUSDM",
+        "XAU/USD",
+        "GOLD",
+        "GOLD / US DOLLAR",
+        "GOLD VS US DOLLAR",
+    ),
+    "BTCUSD": (
+        "BTCUSD",
+        "BTCUSDM",
+        "BTC/USD",
+        "BITCOIN",
+        "BTC / USD",
+    ),
+}
 
 HARI_ID = {
     0: "Senin",
@@ -193,7 +221,50 @@ FOOTER_TEKS = "_prime call_ v1™"
 user_market = {}
 user_tf_target = {}
 user_photo_queue = {}
+user_last_photo_ts = {}
 terkirim_slot_notif = set()
+
+
+def reset_sesi_user(user_id):
+  user_market.pop(user_id, None)
+  user_tf_target.pop(user_id, None)
+  user_photo_queue.pop(user_id, None)
+
+
+def deteksi_pair_dari_teks(teks):
+  if not teks:
+    return None
+  upper_teks = str(teks).upper()
+  compact = re.sub(r"[^A-Z0-9]+", "", upper_teks)
+  for canonical, aliases in PAIR_ALIASES.items():
+    for alias in aliases:
+      alias_compact = re.sub(r"[^A-Z0-9]+", "", alias.upper())
+      if alias_compact and alias_compact in compact:
+        return canonical
+  if re.search(r"\bXAU\b", upper_teks):
+    return "XAUUSD"
+  if re.search(r"\bBTC\b", upper_teks):
+    return "BTCUSD"
+  return None
+
+
+def cek_gambar_chart_valid(img_bytes):
+  if not img_bytes or len(img_bytes) < 512 or len(img_bytes) > MAX_PHOTO_BYTES:
+    return False
+  try:
+    with Image.open(io.BytesIO(img_bytes)) as im:
+      im.load()
+      w, h = im.size
+      if w < 150 or h < 150:
+        return False
+      rgb = im.convert("RGB").resize((160, 160))
+      stat = ImageStat.Stat(rgb)
+      avg_stddev = sum(stat.stddev) / 3.0
+      if avg_stddev < 8.0:
+        return False
+    return True
+  except Exception:
+    return False
 
 
 def format_tanggal_id(dt_obj):
@@ -282,25 +353,26 @@ def menu_utama_kb():
   }
 
 
-def menu_utama_saja_kb():
+def kembali_ke_menu_kb():
   return {
       "inline_keyboard": [
-          [{"text": "🏠 Menu Utama", "callback_data": "menu_utama"}],
+          [{"text": "🏠 Kembali ke menu", "callback_data": "menu_utama"}],
       ]
   }
 
 
 def pilih_tf_kb(pair):
+  target_pair = pair or "XAUUSD"
   return {
       "inline_keyboard": [
           [
-              {"text": "1TF", "callback_data": f"tf_1_{pair}"},
-              {"text": "2TF", "callback_data": f"tf_2_{pair}"},
-              {"text": "3TF", "callback_data": f"tf_3_{pair}"},
+              {"text": "1TF", "callback_data": f"tf_1_{target_pair}"},
+              {"text": "2TF", "callback_data": f"tf_2_{target_pair}"},
+              {"text": "3TF", "callback_data": f"tf_3_{target_pair}"},
           ],
           [
-              {"text": "⬅️ Ganti Pair", "callback_data": "menu_utama"},
-              {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
+              {"text": "⬅️ Ganti Pair", "callback_data": "ganti_pair"},
+              {"text": "🏠 Kembali ke menu", "callback_data": "menu_utama"},
           ],
       ]
   }
@@ -314,26 +386,43 @@ def antrean_tf_kb(pair, target_tf):
                   "text": "❌ Batalkan",
                   "callback_data": f"batal_tf_{target_tf}_{pair}",
               },
-              {"text": "🔄 Ubah TF", "callback_data": f"market_{pair}"},
+              {"text": "🔄 Ganti TF", "callback_data": f"ganti_tf_{pair}"},
           ],
           [
-              {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
+              {"text": "⬅️ Ganti Pair", "callback_data": "ganti_pair"},
+              {"text": "🏠 Kembali ke menu", "callback_data": "menu_utama"},
           ],
       ]
   }
 
 
-def hasil_sinyal_kb(signal_id):
+def hasil_sinyal_kb(signal_id, pair):
+  target_pair = pair or "XAUUSD"
   return {
       "inline_keyboard": [
           [
               {"text": "🏆 TP 1", "callback_data": f"wr_TP1_{signal_id}"},
               {"text": "🏆 TP 2", "callback_data": f"wr_TP2_{signal_id}"},
               {"text": "🏆 TP 3", "callback_data": f"wr_TP3_{signal_id}"},
+              {"text": "🛑 SL", "callback_data": f"wr_SL_{signal_id}"},
           ],
           [
-              {"text": "🛑 SL", "callback_data": f"wr_SL_{signal_id}"},
-              {"text": "🏠 Menu Utama", "callback_data": "menu_utama"},
+              {"text": "⬅️ Ganti Pair", "callback_data": "ganti_pair"},
+              {"text": "🔄 Ganti TF", "callback_data": f"ganti_tf_{target_pair}"},
+              {"text": "🏠 Kembali ke menu", "callback_data": "menu_utama"},
+          ],
+      ]
+  }
+
+
+def pasca_winrate_kb(pair):
+  target_pair = pair or "XAUUSD"
+  return {
+      "inline_keyboard": [
+          [
+              {"text": "⬅️ Ganti Pair", "callback_data": "ganti_pair"},
+              {"text": "🔄 Ganti TF", "callback_data": f"ganti_tf_{target_pair}"},
+              {"text": "🏠 Kembali ke menu", "callback_data": "menu_utama"},
           ],
       ]
   }
@@ -417,6 +506,14 @@ def catat_sinyal_winrate(chat_id, user_id, pair, arah_sinyal):
   return sig_id
 
 
+def cari_pair_sinyal_winrate(signal_id):
+  ledger = load_winrate_ledger()
+  for item in ledger.get("signals") or []:
+    if item.get("id") == signal_id:
+      return str(item.get("pair") or "XAUUSD").upper()
+  return "XAUUSD"
+
+
 def tandai_hasil_winrate(signal_id, outcome):
   outcome_bersih = outcome.upper()
   if outcome_bersih not in ("TP1", "TP2", "TP3", "SL"):
@@ -451,6 +548,8 @@ def tempel_footer_dengan_update(teks):
 
 def bersihkan_teks_akhir_vision(teks):
   teks = (teks or "").strip()
+  if teks == PESAN_PAIR_BERBEDA:
+    return PESAN_PAIR_BERBEDA
   idx_kartu = teks.find("⚡━━━━━━━━━━━━━━━━━━━━━━⚡")
   if idx_kartu != -1:
     teks = teks[idx_kartu:].strip()
@@ -590,16 +689,58 @@ def analisa_vision_multi(img_bytes_list, pair):
       if jumlah_tf > 1
       else "1TF CHART"
   )
+
+  if pair == "XAUUSD":
+    arahan_tp_sl = (
+        "Untuk XAUUSD, jadikan kisaran pip berikut sebagai referensi alami"
+        " sesuai kondisi chart tanpa memaksakan jika struktur/volatilitas tidak"
+        " mendukung: TP1 sekitar 40-60 pip, TP2 sekitar 60-80 pip, TP3 sekitar"
+        " 80-150-200 pip. Nilai kewajaran tiap target terhadap level"
+        " SNR/SND/FVG/BOS, likuiditas, dan arah pergerakan aktual. Sertakan"
+        " arahan geser SL bertahap yang jelas: ke sekitar +10-15 pip saat TP1"
+        " tercapai dan ke sekitar +30-50 pip (atau mengikuti struktur kecil"
+        " terbaru) saat menuju TP2."
+    )
+  else:
+    arahan_tp_sl = (
+        f"Sesuaikan target TP1, TP2, dan TP3 dengan struktur harga, likuiditas,"
+        f" dan volatilitas {pair} secara realistis pada chart, serta beri"
+        " arahan pengamanan SL bertahap saat TP1 tercapai dan saat menuju TP2."
+    )
+
   prompt = (
-      f"Analisa {jumlah_tf} chart {pair} memakai SMC/SND/SNR/FVG/BOS. Baca"
-      f" angka harga persis sesuai presisi {pair} pada sumbu/label chart"
-      " tanpa membulatkan sembarang ke .00. Selaraskan arah dari TF besar ke"
-      " TF kecil (jika multi-TF). Wajib pilih arah tegas 🔴 SELL atau 🟢 BUY"
-      " (dilarang WAIT), isi Area Entry, SL, TP 1–3, Propabilitas (%), serta"
-      " Reason Entry dan Catatan Entry yang padat & jelas (masing-masing MAKSIMAL"
-      " 1 kalimat singkat berisi sebab-akibat inti, level utama, dan syarat"
-      " entry/batal; tanpa bertele-tele, tanpa kalimat contoh statis, dan"
-      " tanpa daftar 'Chart TF #...' di akhir). Ikuti persis format:\n"
+      f"Analisa {jumlah_tf} chart {pair} memakai SMC/SND/SNR/FVG/BOS dan"
+      " CHoCH. Pastikan label/pair pada seluruh chart cocok dengan"
+      f" {pair}; jika ada chart yang jelas milik pair lain, balas tepat"
+      f" '{PESAN_PAIR_BERBEDA}'. Baca angka harga persis sesuai presisi"
+      f" {pair} pada sumbu/label chart tanpa membulatkan sembarang ke .00."
+      " Perhatikan likuiditas (liquidity sweep, equal highs/lows),"
+      " konfirmasi CHoCH/BOS & penutupan candle, keseimbangan jarak SL/TP"
+      " terhadap volatilitas, serta keselarasan multi-TF (jika multi-TF)."
+      " Utamakan peluang searah tren bila tersedia; jangan memaksakan BUY di"
+      " pucuk yang tertahan/melemah; saat harga koreksi turun, baca peluang"
+      " SELL terukur sampai tanda penurunan berhenti; bedakan pantulan"
+      " koreksi sementara (struktur belum patah, pantulan terbatas) vs"
+      " pembalikan arah kuat (CHoCH/BOS berlawanan jelas, candle impulsif"
+      " tegas, menembus level kunci); serta tetap mampu membaca peluang dua"
+      " arah (misalnya BUY saat tren bearish di zona demand/support/sweep"
+      " bawah dengan konfirmasi valid, maupun sebaliknya) bila kondisi chart"
+      " dan metode teknikal mendukung. Terapkan aturan ENTRY vs SKIP yang tegas"
+      " (ENTRY saat di zona/konfirmasi valid dengan jarak SL wajar, TUNGGU"
+      " jika belum menyentuh zona/konfirmasi belum close, dan SKIP/batal bila"
+      " harga sudah keburu lari jauh, mendekati TP1, jarak ke SL terlalu"
+      f" lebar, atau struktur batal). {arahan_tp_sl} Pada Catatan Entry,"
+      " patokan timeframe untuk konfirmasi dan syarat batal/SKIP WAJIB satu"
+      " timeframe tunggal yang sama (tidak boleh dobel TF, misal jika"
+      " confirm entry memakai M5 maka syarat batal candle close melewati batas"
+      " harga/level target entry juga memakai M5). Wajib pilih arah tegas"
+      " 🔴 SELL atau 🟢 BUY (dilarang WAIT), isi Area Entry, SL, TP 1–3,"
+      " Propabilitas (%), serta Reason Entry dan Catatan Entry yang padat &"
+      " jelas (masing-masing MAKSIMAL 1 kalimat singkat berisi sebab-akibat"
+      " inti, level utama, aturan ENTRY/SKIP dengan 1 TF konsisten, dan geser"
+      " SL +10-15 pip / +30-50 pip; tanpa bertele-tele, tanpa kalimat contoh"
+      " statis, dan tanpa daftar 'Chart TF #...' di akhir). Ikuti persis"
+      " format:\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
       f"     📈 *{pair}* — *{label_mode}*\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
@@ -612,9 +753,9 @@ def analisa_vision_multi(img_bytes_list, pair):
       "🏆 *TP 3* : [level chart]\n\n"
       "🔰 *Propabilitas* : [angka]%\n"
       "📌 *Reason Entry* :\n"
-      "[1 kalimat singkat sebab-akibat struktur & level utama]\n\n"
+      "[1 kalimat singkat sebab-akibat struktur, likuiditas/koreksi & level utama]\n\n"
       "⚠️ *Catatan Entry* :\n"
-      "[1 kalimat singkat konfirmasi pullback & syarat batal]\n\n"
+      "[1 kalimat singkat konfirmasi & syarat batal pada 1 TF yang sama saat candle close melewati batas harga target entry, aturan ENTRY vs SKIP, serta geser SL +10-15 pip saat TP1 & +30-50 pip menuju TP2]\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
@@ -1524,7 +1665,7 @@ def kirim_pesan(chat_id, text, reply_markup=None, parse_mode=None):
     return None
 
 
-def edit_reply_markup(chat_id, message_id, reply_markup):
+def edit_reply_markup(chat_id, message_id, reply_markup=None):
   if not chat_id or not message_id:
     return
   try:
@@ -1533,7 +1674,7 @@ def edit_reply_markup(chat_id, message_id, reply_markup):
         json={
             "chat_id": chat_id,
             "message_id": message_id,
-            "reply_markup": reply_markup,
+            "reply_markup": reply_markup or {"inline_keyboard": []},
         },
         timeout=8,
     )
@@ -1598,6 +1739,7 @@ def cek_notifikasi_otomatis_wib():
 def jalankan_analisa_antrean(user_id):
   antrean = user_photo_queue.pop(user_id, None)
   if not antrean or not antrean["photos"]:
+    reset_sesi_user(user_id)
     return
 
   chat_id = antrean["chat_id"]
@@ -1607,11 +1749,20 @@ def jalankan_analisa_antrean(user_id):
   msg_tunggu_id = kirim_pesan(chat_id, "🔎 Mohon Tunggu, sedang menganalisa.....")
   try:
     hasil = analisa_vision_multi(photos, pair)
+    if hasil.strip() == PESAN_PAIR_BERBEDA:
+      kirim_pesan(chat_id, PESAN_PAIR_BERBEDA, kembali_ke_menu_kb())
+      return
     arah_sinyal = ekstrak_arah_sinyal(hasil)
     signal_id = catat_sinyal_winrate(chat_id, user_id, pair, arah_sinyal)
-    kirim_pesan(chat_id, hasil, hasil_sinyal_kb(signal_id), parse_mode="Markdown")
+    kirim_pesan(
+        chat_id,
+        hasil,
+        hasil_sinyal_kb(signal_id, pair),
+        parse_mode="Markdown",
+    )
   finally:
     hapus_pesan(chat_id, msg_tunggu_id)
+    reset_sesi_user(user_id)
 
 
 def proses_sekali(offset):
@@ -1632,8 +1783,7 @@ def proses_sekali(offset):
       save_active_chat(chat_id)
 
       if msg.get("text") == "/start":
-        user_photo_queue.pop(user_id, None)
-        user_tf_target.pop(user_id, None)
+        reset_sesi_user(user_id)
         kirim_pesan(
             chat_id,
             ambil_teks_start_user(user_id, from_user),
@@ -1642,24 +1792,26 @@ def proses_sekali(offset):
         )
 
       elif "photo" in msg:
-        target_tf = user_tf_target.get(user_id)
-        if not target_tf:
-          pair_tebak = user_market.get(user_id)
-          if not pair_tebak:
-            caption_pair = (msg.get("caption") or "").strip().upper()
-            pair_tebak = "XAUUSD" if "XAU" in caption_pair else "BTCUSD"
+        now_ts = time.monotonic()
+        last_ts = user_last_photo_ts.get(user_id, 0.0)
+        if last_ts > 0 and (now_ts - last_ts) < PHOTO_COOLDOWN_SECONDS:
           kirim_pesan(
               chat_id,
-              "Silahkan pilih TF.",
-              pilih_tf_kb(pair_tebak),
+              "Terlalu cepat mengirim foto, beri jeda sebentar lalu kirim ulang.",
           )
           continue
+        user_last_photo_ts[user_id] = now_ts
 
         pair = user_market.get(user_id)
-        if not pair:
-          caption_pair = (msg.get("caption") or "").strip().upper()
-          pair = "XAUUSD" if "XAU" in caption_pair else "BTCUSD"
-          user_market[user_id] = pair
+        target_tf = user_tf_target.get(user_id)
+
+        if not pair or not target_tf:
+          kirim_pesan(
+              chat_id,
+              PESAN_PILIH_TF,
+              pilih_tf_kb(pair or "XAUUSD"),
+          )
+          continue
 
         file_id = msg["photo"][-1]["file_id"]
         file_info = requests.get(
@@ -1667,6 +1819,22 @@ def proses_sekali(offset):
         ).json()
         file_path = file_info["result"]["file_path"]
         img_bytes = requests.get(f"{TG_FILE_API}/{file_path}", timeout=15).content
+
+        if not cek_gambar_chart_valid(img_bytes):
+          kirim_pesan(
+              chat_id,
+              "Foto bukan chart trading yang jelas, kirim screenshot chart yang valid.",
+              antrean_tf_kb(pair, target_tf),
+          )
+          continue
+
+        teks_label_foto = " ".join(
+            part for part in (msg.get("caption"), msg.get("text")) if part
+        )
+        detected_pair = deteksi_pair_dari_teks(teks_label_foto)
+        if detected_pair and detected_pair != pair:
+          kirim_pesan(chat_id, PESAN_PAIR_BERBEDA)
+          continue
 
         antrean = user_photo_queue.setdefault(
             user_id,
@@ -1696,6 +1864,8 @@ def proses_sekali(offset):
       data_cb = cb["data"]
       save_active_chat(chat_id)
 
+      edit_reply_markup(chat_id, cb_msg_id, {"inline_keyboard": []})
+
       try:
         requests.post(
             f"{TG_API}/answerCallbackQuery",
@@ -1706,9 +1876,7 @@ def proses_sekali(offset):
         pass
 
       if data_cb == "menu_utama":
-        user_market.pop(user_id, None)
-        user_tf_target.pop(user_id, None)
-        user_photo_queue.pop(user_id, None)
+        reset_sesi_user(user_id)
         kirim_pesan(
             chat_id,
             TEKS_MENU_STANDAR,
@@ -1716,11 +1884,43 @@ def proses_sekali(offset):
             parse_mode="Markdown",
         )
 
-      elif data_cb.startswith("market_"):
-        pair = data_cb.split("_")[1]
+      elif data_cb == "ganti_pair":
+        reset_sesi_user(user_id)
+        kirim_pesan(
+            chat_id,
+            "Silahkan pilih pair:",
+            {
+                "inline_keyboard": [
+                    [
+                        {"text": "🥇 XAUUSD", "callback_data": "market_XAUUSD"},
+                        {"text": "₿ BTCUSD", "callback_data": "market_BTCUSD"},
+                    ],
+                    [
+                        {
+                            "text": "🏠 Kembali ke menu",
+                            "callback_data": "menu_utama",
+                        }
+                    ],
+                ]
+            },
+        )
+
+      elif data_cb.startswith("ganti_tf_"):
+        pair = data_cb.split("_", 2)[2].upper()
         user_market[user_id] = pair
         user_tf_target.pop(user_id, None)
         user_photo_queue.pop(user_id, None)
+        kirim_pesan(
+            chat_id,
+            f"✅ Pair *{pair}*.\nSilahkan pilih TF:",
+            pilih_tf_kb(pair),
+            parse_mode="Markdown",
+        )
+
+      elif data_cb.startswith("market_"):
+        pair = data_cb.split("_", 1)[1].upper()
+        reset_sesi_user(user_id)
+        user_market[user_id] = pair
         kirim_pesan(
             chat_id,
             f"✅ Pair *{pair}* dipilih.\nSilahkan pilih TF:",
@@ -1729,11 +1929,12 @@ def proses_sekali(offset):
         )
 
       elif data_cb.startswith("tf_"):
-        hapus_pesan(chat_id, cb_msg_id)
         bagian = data_cb.split("_", 2)
         target_tf = int(bagian[1])
         pair = (
-            bagian[2] if len(bagian) > 2 else user_market.get(user_id, "BTCUSD")
+            bagian[2].upper()
+            if len(bagian) > 2
+            else user_market.get(user_id, "XAUUSD")
         )
         user_market[user_id] = pair
         user_tf_target[user_id] = target_tf
@@ -1751,15 +1952,11 @@ def proses_sekali(offset):
         )
 
       elif data_cb.startswith("batal_tf_"):
-        hapus_pesan(chat_id, cb_msg_id)
-        user_market.pop(user_id, None)
-        user_tf_target.pop(user_id, None)
-        user_photo_queue.pop(user_id, None)
+        reset_sesi_user(user_id)
         kirim_pesan(
             chat_id,
-            f"Analisa dibatalkan.\n\n{TEKS_MENU_STANDAR}",
-            menu_utama_kb(),
-            parse_mode="Markdown",
+            "Analisa dibatalkan.",
+            kembali_ke_menu_kb(),
         )
 
       elif data_cb.startswith("wr_"):
@@ -1767,18 +1964,23 @@ def proses_sekali(offset):
         if len(bagian) == 3:
           outcome_kode = bagian[1]
           sig_id = bagian[2]
+          pair_sinyal = cari_pair_sinyal_winrate(sig_id)
           tandai_hasil_winrate(sig_id, outcome_kode)
-          edit_reply_markup(chat_id, cb_msg_id, menu_utama_saja_kb())
           kirim_pesan(
               chat_id,
               "Riwayat berhasil disimpan, Cek Winrate untuk melihat hasil riwayat",
-              menu_utama_kb(),
+              pasca_winrate_kb(pair_sinyal),
           )
 
       elif data_cb.startswith("info_"):
         topik = data_cb.replace("info_", "", 1)
         info_teks = ambil_info_non_vision(topik)
-        kirim_pesan(chat_id, info_teks, menu_utama_kb(), parse_mode="Markdown")
+        kirim_pesan(
+            chat_id,
+            info_teks,
+            kembali_ke_menu_kb(),
+            parse_mode="Markdown",
+        )
 
   cek_notifikasi_otomatis_wib()
   save_offset(offset)
