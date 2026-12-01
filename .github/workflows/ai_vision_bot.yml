@@ -40,7 +40,8 @@ jobs:
       - name: Run PRIME CALL vision worker
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GATEWAY_API_KEY: ${{ secrets.GATEWAY_API_KEY }}
+          GATEWAY_URL: ${{ secrets.GATEWAY_URL }}
           GATEWAY_MODEL: ${{ secrets.GATEWAY_MODEL }}
           FALLBACK_VISION_MODEL: ${{ secrets.FALLBACK_VISION_MODEL }}
           OILPRICE_API_KEY: ${{ secrets.OILPRICE_API_KEY }}
@@ -59,4 +60,3 @@ jobs:
             git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
             git push origin "${GITHUB_REF_NAME}"
           fi
-
