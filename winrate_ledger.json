@@ -404,6 +404,50 @@
       "direction": "BUY",
       "created_ts": 1796098999,
       "created_wib": "2026-12-01 11:23 WIB",
+      "outcome": "TP3",
+      "updated_wib": "2026-12-01 11:41 WIB"
+    },
+    {
+      "id": "1796100149_7565078792_38",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "SELL",
+      "created_ts": 1796100149,
+      "created_wib": "2026-12-01 11:42 WIB",
+      "outcome": null,
+      "updated_wib": null
+    },
+    {
+      "id": "1796100241_7565078792_39",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "SELL",
+      "created_ts": 1796100241,
+      "created_wib": "2026-12-01 11:44 WIB",
+      "outcome": "TP3",
+      "updated_wib": "2026-12-01 12:45 WIB"
+    },
+    {
+      "id": "1796104294_7565078792_40",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "SELL",
+      "created_ts": 1796104294,
+      "created_wib": "2026-12-01 12:51 WIB",
+      "outcome": "SL",
+      "updated_wib": "2026-12-01 15:20 WIB"
+    },
+    {
+      "id": "1796115451_7565078792_41",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "BUY",
+      "created_ts": 1796115451,
+      "created_wib": "2026-12-01 15:57 WIB",
       "outcome": null,
       "updated_wib": null
     }
