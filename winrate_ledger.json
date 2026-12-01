@@ -384,6 +384,28 @@
       "created_wib": "2026-12-01 10:58 WIB",
       "outcome": null,
       "updated_wib": null
+    },
+    {
+      "id": "1796098751_7565078792_36",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "SIGNAL",
+      "created_ts": 1796098751,
+      "created_wib": "2026-12-01 11:19 WIB",
+      "outcome": null,
+      "updated_wib": null
+    },
+    {
+      "id": "1796098999_7565078792_37",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "BUY",
+      "created_ts": 1796098999,
+      "created_wib": "2026-12-01 11:23 WIB",
+      "outcome": null,
+      "updated_wib": null
     }
   ]
 }
