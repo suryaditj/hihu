@@ -307,6 +307,10 @@ def format_tanggal_id(dt_obj):
   return f"{hari}, {dt_obj.day} {bulan} {dt_obj.year}"
 
 
+def format_tanggal_jam_wib(dt_obj):
+  return f"{format_tanggal_id(dt_obj)} pukul {dt_obj.strftime('%H:%M')} WIB"
+
+
 def format_pesan_antrean_tf(target_tf):
   return (
       "💡 *Panduan:* Sebelum kirim foto chart, sebaiknya tunggu"
@@ -1649,6 +1653,21 @@ def ambil_info_bank_holiday_us():
   )
 
 
+def _ambil_dt_sinyal_wib(item, sekarang_wib):
+  ts_val = item.get("created_ts")
+  if isinstance(ts_val, (int, float)):
+    return datetime.fromtimestamp(ts_val, tz=WIB_TZ)
+  raw_wib = str(item.get("created_wib") or "").strip()
+  if raw_wib:
+    bersih = raw_wib.replace(" WIB", "").strip()
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+      try:
+        return datetime.strptime(bersih, fmt).replace(tzinfo=WIB_TZ)
+      except ValueError:
+        continue
+  return sekarang_wib
+
+
 def ambil_ringkasan_winrate():
   sekarang_wib = datetime.now(WIB_TZ)
   ledger = load_winrate_ledger()
@@ -1662,53 +1681,66 @@ def ambil_ringkasan_winrate():
   pending_count = 0
 
   per_pair = {
-      "XAUUSD": {"tp": 0, "sl": 0},
-      "BTCUSD": {"tp": 0, "sl": 0},
+      "XAUUSD": {"total": 0, "tp": 0, "sl": 0, "pending": 0},
+      "BTCUSD": {"total": 0, "tp": 0, "sl": 0, "pending": 0},
   }
+  per_hari = {}
+  dt_list = []
 
-  ts_list = []
   for item in sinyal_list:
-    ts_val = item.get("created_ts")
-    if isinstance(ts_val, (int, float)):
-      ts_list.append(ts_val)
+    dt_wib = _ambil_dt_sinyal_wib(item, sekarang_wib)
+    dt_list.append(dt_wib)
 
     pair = str(item.get("pair") or "").upper()
     outcome = str(item.get("outcome") or "").upper()
 
+    is_tp = outcome in ("TP1", "TP2", "TP3")
+    is_sl = outcome == "SL"
+
     if outcome == "TP1":
       tp1_count += 1
-      if pair in per_pair:
-        per_pair[pair]["tp"] += 1
     elif outcome == "TP2":
       tp2_count += 1
-      if pair in per_pair:
-        per_pair[pair]["tp"] += 1
     elif outcome == "TP3":
       tp3_count += 1
-      if pair in per_pair:
-        per_pair[pair]["tp"] += 1
-    elif outcome == "SL":
+    elif is_sl:
       sl_count += 1
-      if pair in per_pair:
-        per_pair[pair]["sl"] += 1
     else:
       pending_count += 1
+
+    if pair in per_pair:
+      per_pair[pair]["total"] += 1
+      if is_tp:
+        per_pair[pair]["tp"] += 1
+      elif is_sl:
+        per_pair[pair]["sl"] += 1
+      else:
+        per_pair[pair]["pending"] += 1
+
+    tgl_key = dt_wib.strftime("%Y-%m-%d")
+    if tgl_key not in per_hari:
+      per_hari[tgl_key] = {
+          "dt": dt_wib,
+          "total": 0,
+          "XAUUSD": 0,
+          "BTCUSD": 0,
+          "tp": 0,
+          "sl": 0,
+          "pending": 0,
+      }
+    per_hari[tgl_key]["total"] += 1
+    if pair in ("XAUUSD", "BTCUSD"):
+      per_hari[tgl_key][pair] += 1
+    if is_tp:
+      per_hari[tgl_key]["tp"] += 1
+    elif is_sl:
+      per_hari[tgl_key]["sl"] += 1
+    else:
+      per_hari[tgl_key]["pending"] += 1
 
   total_tp = tp1_count + tp2_count + tp3_count
   total_selesai = total_tp + sl_count
   winrate_pct = (total_tp / total_selesai * 100.0) if total_selesai > 0 else 0.0
-
-  if ts_list:
-    dt_awal = datetime.fromtimestamp(min(ts_list), tz=WIB_TZ)
-    dt_akhir = datetime.fromtimestamp(max(ts_list), tz=WIB_TZ)
-    if dt_awal.date() == dt_akhir.date():
-      periode_teks = format_tanggal_id(dt_awal)
-    else:
-      periode_teks = (
-          f"{format_tanggal_id(dt_awal)} – {format_tanggal_id(dt_akhir)}"
-      )
-  else:
-    periode_teks = "Belum ada sinyal tercatat"
 
   update_rekap_teks = (
       f"{format_tanggal_id(sekarang_wib)} | {sekarang_wib.strftime('%H:%M WIB')}"
@@ -1716,19 +1748,50 @@ def ambil_ringkasan_winrate():
 
   baris_pair = []
   for kode_pair, emoji_pair in [("XAUUSD", "🥇"), ("BTCUSD", "₿")]:
-    p_tp = per_pair[kode_pair]["tp"]
-    p_sl = per_pair[kode_pair]["sl"]
-    p_tot = p_tp + p_sl
-    p_wr = (p_tp / p_tot * 100.0) if p_tot > 0 else 0.0
+    p_data = per_pair[kode_pair]
+    p_tot = p_data["total"]
+    p_tp = p_data["tp"]
+    p_sl = p_data["sl"]
+    p_pending = p_data["pending"]
+    p_selesai = p_tp + p_sl
+    p_wr = (p_tp / p_selesai * 100.0) if p_selesai > 0 else 0.0
     baris_pair.append(
-        f"• {emoji_pair} *{kode_pair}* : {p_wr:.1f}% | {p_tp} Profit • {p_sl} Lose"
+        f"• {emoji_pair} *{kode_pair}* : {p_wr:.1f}% | Total {p_tot} Entry •"
+        f" {p_tp} TP • {p_sl} SL • {p_pending} Belum Ditandai"
+    )
+
+  if per_hari:
+    baris_harian = []
+    for tgl_key in sorted(per_hari.keys()):
+      h_data = per_hari[tgl_key]
+      tgl_label = format_tanggal_id(h_data["dt"])
+      baris_harian.append(
+          f"• {tgl_label} : {h_data['total']} entry (XAUUSD:"
+          f" {h_data['XAUUSD']} • BTCUSD: {h_data['BTCUSD']}) •"
+          f" {h_data['tp']} TP • {h_data['sl']} SL • {h_data['pending']} Belum"
+          " Ditandai"
+      )
+    harian_teks = "\n".join(baris_harian)
+  else:
+    harian_teks = "• Belum ada rincian entry harian tercatat"
+
+  if dt_list:
+    dt_mulai = min(dt_list)
+    ringkasan_total_teks = (
+        f"Total {total_tercatat} entry tercatat dari"
+        f" {format_tanggal_jam_wib(dt_mulai)} hingga"
+        f" {format_tanggal_jam_wib(sekarang_wib)}."
+    )
+  else:
+    ringkasan_total_teks = (
+        f"Total {total_tercatat} entry tercatat hingga"
+        f" {format_tanggal_jam_wib(sekarang_wib)}."
     )
 
   return tempel_footer_dengan_update(
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n"
-      "     🏆 *RINGKASAN WINRATE*\n"
+      "  🏆  *RINGKASAN WINRATE*  🏆\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡\n\n"
-      f"📅 *Periode Uji* : {periode_teks}\n"
       f"🕒 *Update Rekap* : {update_rekap_teks}\n\n"
       f"📈 *Winrate Total* : {winrate_pct:.1f}%\n"
       f"• *Total Tercatat* : {total_tercatat} sinyal\n"
@@ -1739,6 +1802,10 @@ def ambil_ringkasan_winrate():
       "📊 *Rincian Per Pair* :\n"
       f"{baris_pair[0]}\n"
       f"{baris_pair[1]}\n\n"
+      "🗓️ *Rincian Per Hari & Tanggal* :\n"
+      f"{harian_teks}\n\n"
+      "📌 *Ringkasan Total Entry* :\n"
+      f"{ringkasan_total_teks}\n\n"
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
