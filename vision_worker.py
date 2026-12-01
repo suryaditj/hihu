@@ -10,26 +10,22 @@ from PIL import Image, ImageStat
 import requests
 
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-GEMINI_API_KEY = (
-    os.environ.get("GEMINI_API_KEY")
-    or os.environ.get("GATEWAY_API_KEY")
-    or ""
+GATEWAY_URL = (
+    os.environ.get("GATEWAY_URL")
+    or "https://api.relayrouter.ai/v1/chat/completions"
 ).strip()
-if not GEMINI_API_KEY:
-  raise KeyError("GEMINI_API_KEY wajib diatur.")
+GATEWAY_API_KEY = os.environ["GATEWAY_API_KEY"].strip()
 
-GEMINI_MODEL = (
-    os.environ.get("GEMINI_MODEL")
-    or os.environ.get("GATEWAY_MODEL")
-    or "gemini-3.8-flash"
-).strip() or "gemini-3.8-flash"
-if "lite" in GEMINI_MODEL.lower() or "claude" in GEMINI_MODEL.lower():
-  GEMINI_MODEL = "gemini-3.8-flash"
+GATEWAY_FALLBACK_URL = (
+    os.environ.get("GATEWAY_FALLBACK_URL") or ""
+).strip()
 
-GEMINI_ENDPOINT_TEMPLATE = (
-    "https://generativelanguage.googleapis.com/v1beta/models/"
-    "{model}:generateContent"
-)
+GATEWAY_MODEL = (
+    os.environ.get("GATEWAY_MODEL") or "claude-opus-5-5"
+).strip() or "claude-opus-5-5"
+FALLBACK_VISION_MODEL = (
+    os.environ.get("FALLBACK_VISION_MODEL") or "gemini-3.5-flash-lite"
+).strip() or "gemini-3.5-flash-lite"
 
 OILPRICE_API_KEY = (os.environ.get("OILPRICE_API_KEY") or "").strip()
 NEWS_US_FEED_URL = (os.environ.get("NEWS_US_FEED_URL") or "").strip()
@@ -43,11 +39,11 @@ MAX_RUNTIME_MINUTES = int(os.environ.get("MAX_RUNTIME_MINUTES", "350"))
 POLL_INTERVAL_SECONDS = int(os.environ.get("POLL_INTERVAL_SECONDS", "2"))
 TG_POLL_TIMEOUT_SECONDS = int(os.environ.get("TG_POLL_TIMEOUT_SECONDS", "6"))
 INFO_REQ_TIMEOUT_SECONDS = int(os.environ.get("INFO_REQ_TIMEOUT_SECONDS", "7"))
-VISION_TIMEOUT_SECONDS = int(
-    os.environ.get(
-        "VISION_TIMEOUT_SECONDS",
-        os.environ.get("PRIMARY_VISION_TIMEOUT_SECONDS", "45"),
-    )
+PRIMARY_VISION_TIMEOUT_SECONDS = int(
+    os.environ.get("PRIMARY_VISION_TIMEOUT_SECONDS", "35")
+)
+FALLBACK_VISION_TIMEOUT_SECONDS = int(
+    os.environ.get("FALLBACK_VISION_TIMEOUT_SECONDS", "30")
 )
 
 PHOTO_COOLDOWN_SECONDS = float(
@@ -658,9 +654,53 @@ def bersihkan_teks_akhir_vision(teks):
   return tempel_footer_dengan_update(teks)
 
 
-def _ekstrak_teks_dari_respons_gemini(data):
+def _ekstrak_teks_dari_respons(data):
   if not isinstance(data, dict):
     return ""
+
+  choices = data.get("choices") or []
+  if choices and isinstance(choices[0], dict):
+    msg = choices[0].get("message") or {}
+    if isinstance(msg, dict):
+      teks = msg.get("content")
+      if isinstance(teks, str) and teks.strip():
+        return teks.strip()
+      if isinstance(teks, list):
+        gabung = "".join(
+            part.get("text", "")
+            for part in teks
+            if isinstance(part, dict)
+            and part.get("type") in ("text", "output_text", None)
+            and not part.get("thought")
+        ).strip()
+        if gabung:
+          return gabung
+        gabung_semua_list = "".join(
+            part.get("text", "")
+            for part in teks
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        ).strip()
+        if gabung_semua_list:
+          return gabung_semua_list
+
+    delta_teks = ((choices[0].get("delta") or {}).get("content"))
+    if isinstance(delta_teks, str) and delta_teks.strip():
+      return delta_teks.strip()
+
+  output_items = data.get("output") or []
+  if isinstance(output_items, list):
+    out_parts = []
+    for item in output_items:
+      if not isinstance(item, dict):
+        continue
+      if isinstance(item.get("text"), str) and item.get("text").strip():
+        out_parts.append(item["text"].strip())
+      for c in item.get("content") or []:
+        if isinstance(c, dict) and isinstance(c.get("text"), str):
+          out_parts.append(c["text"])
+    gabung_out = "".join(out_parts).strip()
+    if gabung_out:
+      return gabung_out
 
   candidates = data.get("candidates") or []
   if candidates and isinstance(candidates[0], dict):
@@ -687,31 +727,50 @@ def _ekstrak_teks_dari_respons_gemini(data):
   return ""
 
 
-def _panggil_gemini_vision(model_name, prompt, img_bytes_list, timeout_sec):
-  bersih_model = (model_name or "gemini-3.8-flash").strip()
-  if bersih_model.startswith("models/"):
-    bersih_model = bersih_model.split("/", 1)[1]
+def _panggil_endpoint_vision(
+    endpoint_url, model_name, prompt, img_bytes_list, timeout_sec
+):
+  if not endpoint_url:
+    raise ValueError("Endpoint URL kosong")
 
-  endpoint_url = GEMINI_ENDPOINT_TEMPLATE.format(model=bersih_model)
+  if ":generateContent" in endpoint_url:
+    parts = [{"text": prompt}]
+    for idx, img_bytes in enumerate(img_bytes_list, start=1):
+      b64_img = base64.b64encode(img_bytes).decode("utf-8")
+      parts.append({"text": f"Chart TF #{idx}:"})
+      parts.append({
+          "inline_data": {
+              "mime_type": "image/jpeg",
+              "data": b64_img,
+          }
+      })
 
-  parts = [{"text": prompt}]
-  for idx, img_bytes in enumerate(img_bytes_list, start=1):
-    b64_img = base64.b64encode(img_bytes).decode("utf-8")
-    parts.append({"text": f"Chart TF #{idx}:"})
-    parts.append({
-        "inline_data": {
-            "mime_type": "image/jpeg",
-            "data": b64_img,
-        }
-    })
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {GATEWAY_API_KEY}",
+        "x-goog-api-key": GATEWAY_API_KEY,
+    }
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+    }
+  else:
+    content = [{"type": "text", "text": prompt}]
+    for idx, img_bytes in enumerate(img_bytes_list, start=1):
+      b64_img = base64.b64encode(img_bytes).decode("utf-8")
+      content.append({"type": "text", "text": f"Chart TF #{idx}:"})
+      content.append({
+          "type": "image_url",
+          "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
+      })
 
-  headers = {
-      "Content-Type": "application/json",
-      "x-goog-api-key": GEMINI_API_KEY,
-  }
-  payload = {
-      "contents": [{"role": "user", "parts": parts}],
-  }
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {GATEWAY_API_KEY}",
+    }
+    payload = {
+        "model": model_name,
+        "messages": [{"role": "user", "content": content}],
+    }
 
   res = requests.post(
       endpoint_url, headers=headers, json=payload, timeout=timeout_sec
@@ -719,12 +778,12 @@ def _panggil_gemini_vision(model_name, prompt, img_bytes_list, timeout_sec):
   if res.status_code >= 400:
     detail_body = re.sub(r"\s+", " ", res.text or "").strip()[:180]
     raise requests.HTTPError(
-        f"HTTP {res.status_code} ({bersih_model}): {detail_body}",
+        f"HTTP {res.status_code} ({model_name}): {detail_body}",
         response=res,
     )
-  teks = _ekstrak_teks_dari_respons_gemini(res.json())
+  teks = _ekstrak_teks_dari_respons(res.json())
   if not teks:
-    raise ValueError(f"Respons kosong dari Gemini ({bersih_model})")
+    raise ValueError(f"Respons kosong dari {endpoint_url} ({model_name})")
   return bersihkan_teks_akhir_vision(teks)
 
 
@@ -800,16 +859,34 @@ def analisa_vision_multi(img_bytes_list, pair):
       "⚡━━━━━━━━━━━━━━━━━━━━━━⚡"
   )
 
+  url_cadangan = GATEWAY_FALLBACK_URL or GATEWAY_URL
+
   try:
-    return _panggil_gemini_vision(
-        GEMINI_MODEL,
+    return _panggil_endpoint_vision(
+        GATEWAY_URL,
+        GATEWAY_MODEL,
         prompt,
         img_bytes_list,
-        VISION_TIMEOUT_SECONDS,
+        PRIMARY_VISION_TIMEOUT_SECONDS,
     )
-  except Exception as err:
-    print(f"Gagal memanggil Gemini ({GEMINI_MODEL}):", err)
-    ringkasan_err = re.sub(r"\s+", " ", str(err)).strip()[:240]
+  except Exception as err_utama:
+    print(f"Fallback dari model utama ({GATEWAY_MODEL}) karena:", err_utama)
+    try:
+      return _panggil_endpoint_vision(
+          url_cadangan,
+          FALLBACK_VISION_MODEL,
+          prompt,
+          img_bytes_list,
+          FALLBACK_VISION_TIMEOUT_SECONDS,
+      )
+    except Exception as err_cadangan:
+      print(
+          f"Gagal juga di model fallback ({FALLBACK_VISION_MODEL}):",
+          err_cadangan,
+      )
+      ringkasan_err = re.sub(
+          r"\s+", " ", f"Utama: {err_utama} | Fallback: {err_cadangan}"
+      ).strip()[:240]
 
   return tempel_footer_dengan_update(
       f"Gagal membaca hasil analisa dari model AI Vision.\n({ringkasan_err})"
