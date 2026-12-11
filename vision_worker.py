@@ -22,7 +22,7 @@ GATEWAY_FALLBACK_URL = (
 
 GATEWAY_MODEL = (
     os.environ.get("GATEWAY_MODEL") or "claude-opus-5-5"
-).strip() or "claude-opus-5-5"
+).strip() or "gpt-6.1-luna"
 FALLBACK_VISION_MODEL = (
     os.environ.get("FALLBACK_VISION_MODEL") or "gemini-3.5-flash-lite"
 ).strip() or "gemini-3.5-flash-lite"
