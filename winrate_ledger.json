@@ -472,6 +472,28 @@
       "created_wib": "2026-12-01 16:34 WIB",
       "outcome": null,
       "updated_wib": null
+    },
+    {
+      "id": "1796967774_7565078792_44",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "SIGNAL",
+      "created_ts": 1796967774,
+      "created_wib": "2026-12-11 12:42 WIB",
+      "outcome": null,
+      "updated_wib": null
+    },
+    {
+      "id": "1796967931_7565078792_45",
+      "chat_id": "7565078792",
+      "user_id": "7565078792",
+      "pair": "XAUUSD",
+      "direction": "SIGNAL",
+      "created_ts": 1796967931,
+      "created_wib": "2026-12-11 12:45 WIB",
+      "outcome": null,
+      "updated_wib": null
     }
   ]
 }
